@@ -3,9 +3,81 @@ import {
   countriesOf, readGscParams, withView, defaultSite, reportedBpDomains, PAGE_STEP,
   buildMarketView, filterMatrix, sortMatrix, nextMatrixSort, DEFAULT_MATRIX_SORT, type MatrixRow,
   filterView, sortView, nextSort, countryFilterLabel, DEFAULT_SORT, type ViewRow,
+  discoverySearchRows,
 } from './gscView'
 import { BRAND_BY_SLUG } from './brands'
 import type { GscRow } from '../../api/_lib/gsc.js'
+import type { DiscoveryRow } from '../../api/_lib/keywordDiscovery.js'
+
+// ── Ahrefs for sites Search Console doesn't have (the brands' official sites) ──
+
+const dr = (domain: string, keyword: string, country: string, position: number, volume: number | null): DiscoveryRow => ({
+  cycle: '2026-11-16', brand: 'RoosterBet', domain, country, keyword, position, positionKind: 'organic', url: `https://${domain}/`, volume, ahrefsChecked: null,
+})
+
+describe('discoverySearchRows', () => {
+  it("keeps the chosen site's Site Explorer keywords, with search volume where Google has impressions and no clicks", () => {
+    const rows = discoverySearchRows([
+      dr('rooster.bet', 'roosterbet', 'AU', 1, 2400),
+      dr('roosters.bet', 'roosterbet', 'AU', 3, 2400),
+      dr('Rooster.Bet', 'rooster casino', 'GB', 12, null),
+    ], 'rooster.bet')
+    expect(rows).toEqual([
+      { query: 'roosterbet', country: 'AU', position: 1, clicks: null, impressions: 2400 },
+      { query: 'rooster casino', country: 'GB', position: 12, clicks: null, impressions: null },
+    ])
+  })
+})
+
+describe('buildMarketView from Ahrefs rows', () => {
+  const MARKETS = ['AU', 'CA', 'IT', 'NZ']
+  const records = [
+    { domain: 'rooster.bet', keyword: 'roosterbet', country: 'AU', position: '1' },
+    { domain: 'rooster.bet', keyword: 'roosterbet', country: 'CA', position: 'NR' },
+  ]
+
+  it('fills the matrix with Site Explorer positions and volumes, and keeps the Rank Tracker line', () => {
+    const view = buildMarketView(
+      discoverySearchRows([dr('rooster.bet', 'roosterbet', 'AU', 1, 2400), dr('rooster.bet', 'rooster casino', 'AU', 2, null)], 'rooster.bet'),
+      records, 'rooster.bet', MARKETS,
+    )
+    expect(view.tracked[0].cells.AU).toEqual({ position: 1, clicks: null, impressions: 2400, ahrefs: 1 })
+    expect(view.tracked[0].cells.CA).toEqual({ position: null, clicks: null, impressions: null, ahrefs: 'NR' })
+    expect(view.tracked[0].impressions).toBe(2400)
+    // An unknown volume stays unknown -- it is not a zero.
+    expect(view.alsoRanking[0].cells.AU).toEqual({ position: 2, clicks: null, impressions: null, ahrefs: null })
+    expect(view.alsoRanking[0].impressions).toBeNull()
+  })
+
+  it('keeps the better position when two rows meet in a cell and neither has a volume', () => {
+    const rows = [
+      { query: 'rooster  casino', country: 'AU', position: 7, clicks: null, impressions: null },
+      { query: 'rooster casino', country: 'AU', position: 4, clicks: null, impressions: null },
+    ]
+    const view = buildMarketView(rows, [], 'rooster.bet', MARKETS)
+    expect(view.alsoRanking[0].cells.AU).toEqual({ position: 4, clicks: null, impressions: null, ahrefs: null })
+  })
+
+  it('lists other countries with no clicks and the volume as given', () => {
+    const view = buildMarketView(
+      discoverySearchRows([dr('rooster.bet', 'rooster casino', 'GB', 12, null)], 'rooster.bet'), [], 'rooster.bet', MARKETS,
+    )
+    expect(view.otherCountries).toEqual([{ query: 'rooster casino', country: 'GB', position: 12, clicks: null, impressions: null }])
+  })
+})
+
+describe('sortView with unknown figures', () => {
+  it('puts rows with no clicks or volume last in either direction', () => {
+    const rows: ViewRow[] = [
+      { query: 'a', country: 'GB', position: 3, clicks: null, impressions: null },
+      { query: 'b', country: 'GB', position: 5, clicks: null, impressions: 90 },
+      { query: 'c', country: 'GB', position: 1, clicks: null, impressions: 400 },
+    ]
+    expect(sortView(rows, { key: 'impressions', dir: 'desc' }).map((r) => r.query)).toEqual(['c', 'b', 'a'])
+    expect(sortView(rows, { key: 'impressions', dir: 'asc' }).map((r) => r.query)).toEqual(['b', 'c', 'a'])
+    expect(sortView(rows, { key: 'position', dir: 'asc' }).map((r) => r.query)).toEqual(['c', 'a', 'b'])
+  })
+})
 
 const r = (query: string, country: string, position: number, clicks: number, impressions: number): GscRow =>
   ({ query, country, position, clicks, impressions })

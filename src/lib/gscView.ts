@@ -1,6 +1,5 @@
 import { brandCountries, isReported, normalizeCountry, type Brand } from './brands'
-import type { GscRow } from '../../api/_lib/gsc.js'
-import { normalizeKeyword } from '../../api/_lib/keywordDiscovery.js'
+import { normalizeKeyword, type DiscoveryRow } from '../../api/_lib/keywordDiscovery.js'
 import { parsePosition } from './parser'
 
 export type GscFilters = { countries: string[]; search: string; page1: boolean }
@@ -10,8 +9,26 @@ export type GscDays = 7 | 28 | 90
 /** How many rows the table adds each time "Show more" is pressed. */
 export const PAGE_STEP = 200
 
-/** One row of the "Other countries" list: a Google search outside the brand's markets. */
-export type ViewRow = { query: string; country: string; position: number; clicks: number; impressions: number }
+/**
+ * One search and its figures. From Google: average position, clicks and impressions. From Ahrefs
+ * (sites Search Console doesn't have): Site Explorer's position, no clicks, and the monthly
+ * search volume in `impressions`. A GscRow is one of these.
+ */
+export type SearchRow = { query: string; country: string; position: number; clicks: number | null; impressions: number | null }
+
+/** One row of the "Other countries" list: a search outside the brand's markets. */
+export type ViewRow = SearchRow
+
+/** A site's Site Explorer keywords as search rows: search volume where Google has impressions, no clicks. */
+export function discoverySearchRows(rows: readonly DiscoveryRow[], site: string): SearchRow[] {
+  const s = site.toLowerCase()
+  return rows
+    .filter((r) => r.domain.toLowerCase() === s)
+    .map((r) => ({ query: r.keyword, country: r.country, position: r.position, clicks: null, impressions: r.volume }))
+}
+
+/** a + b where either may be unknown; unknown only when both are. */
+const addKnown = (a: number | null, b: number | null): number | null => (a === null && b === null ? null : (a ?? 0) + (b ?? 0))
 
 /** One market's cell in the matrix: Google's figures (null when Google has none) and this site's Ahrefs position. */
 export type MatrixCell = { position: number | null; clicks: number | null; impressions: number | null; ahrefs: number | 'NR' | null }
@@ -27,7 +44,7 @@ export type MatrixRow = { query: string; tracked: boolean; cells: Record<string,
  * this site's records in the brand's reported markets count as tracked.
  */
 export function buildMarketView(
-  rows: GscRow[],
+  rows: readonly SearchRow[],
   records: ReadonlyArray<{ domain: string; keyword: string; country: string; position: string }>,
   site: string,
   markets: string[],
@@ -64,15 +81,20 @@ export function buildMarketView(
     const row = rowFor(g.query, false)
     const cell = row.cells[g.country]
     // Google keeps "x  y" and "x y" apart; they share a row here, so their figures are added
-    // and the position is averaged by impressions, like Google averages it.
-    const before = cell.impressions ?? 0
-    const total = before + g.impressions
-    cell.position = cell.position === null
-      ? g.position
-      : Math.round(((cell.position * before + g.position * g.impressions) / (total || 1)) * 10) / 10
-    cell.clicks = (cell.clicks ?? 0) + g.clicks
-    cell.impressions = total
-    row.impressions = (row.impressions ?? 0) + g.impressions
+    // and the position is averaged by impressions, like Google averages it. With no
+    // impressions (Ahrefs rows without a volume) the better position stands.
+    if (cell.position === null) {
+      cell.position = g.position
+    } else {
+      const before = cell.impressions ?? 0
+      const weight = before + (g.impressions ?? 0)
+      cell.position = weight > 0
+        ? Math.round(((cell.position * before + g.position * (g.impressions ?? 0)) / weight) * 10) / 10
+        : Math.min(cell.position, g.position)
+    }
+    cell.clicks = addKnown(cell.clicks, g.clicks)
+    cell.impressions = addKnown(cell.impressions, g.impressions)
+    row.impressions = addKnown(row.impressions, g.impressions)
   }
 
   const all = [...byKeyword.values()]
@@ -135,14 +157,22 @@ export type SortKey = 'query' | 'country' | 'position' | 'clicks' | 'impressions
 export type Sort = { key: SortKey; dir: 'asc' | 'desc' }
 export const DEFAULT_SORT: Sort = { key: 'impressions', dir: 'desc' }
 
-/** A sorted copy; ties fall back to impressions (highest first), then search and country. */
+/**
+ * A sorted copy. Unknown figures (Ahrefs has no clicks, and not every keyword has a volume) go
+ * last in either direction; ties fall back to impressions (highest first), then search and country.
+ */
 export function sortView(rows: ViewRow[], sort: Sort): ViewRow[] {
   const sign = sort.dir === 'asc' ? 1 : -1
   return [...rows].sort((a, b) => {
     const x = a[sort.key]
     const y = b[sort.key]
-    const c = typeof x === 'string' ? x.localeCompare(y as string) : x - (y as number)
-    return sign * c || b.impressions - a.impressions || a.query.localeCompare(b.query) || a.country.localeCompare(b.country)
+    if (x === null || y === null) {
+      if (x !== y) return x === null ? 1 : -1
+    } else {
+      const c = typeof x === 'string' ? x.localeCompare(y as string) : x - (y as number)
+      if (c !== 0) return sign * c
+    }
+    return (b.impressions ?? -1) - (a.impressions ?? -1) || a.query.localeCompare(b.query) || a.country.localeCompare(b.country)
   })
 }
 
@@ -158,9 +188,10 @@ export function countryFilterLabel(selected: string[]): string {
   return selected.length <= 3 ? selected.join(', ') : `${selected.length} countries`
 }
 
-export function countriesOf(rows: GscRow[]): string[] {
+/** Distinct countries, most impressions (or search volume) first; an unknown volume counts as none. */
+export function countriesOf(rows: readonly SearchRow[]): string[] {
   const total = new Map<string, number>()
-  for (const r of rows) total.set(r.country, (total.get(r.country) ?? 0) + r.impressions)
+  for (const r of rows) total.set(r.country, (total.get(r.country) ?? 0) + (r.impressions ?? 0))
   return [...total.entries()]
     .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
     .map(([c]) => c)
