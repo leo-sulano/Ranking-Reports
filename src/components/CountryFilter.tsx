@@ -41,6 +41,7 @@ export function CountryFilter({
   const [open, setOpen] = useState(false)
   const [find, setFind] = useState('')
   const ref = useRef<HTMLDivElement>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     if (!open) {
@@ -50,7 +51,12 @@ export function CountryFilter({
     const onDown = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
     }
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    // Escape hands focus back to the button, so keyboard users don't land on the page body.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      setOpen(false)
+      buttonRef.current?.focus()
+    }
     document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
     return () => {
@@ -70,8 +76,9 @@ export function CountryFilter({
   return (
     <div ref={ref} className="relative">
       <button
+        ref={buttonRef}
         type="button"
-        aria-haspopup="true"
+        aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         className={`flex items-center gap-2 bg-[var(--surface)] border rounded-lg pl-2.5 pr-2 py-1.5 text-[12px] text-[var(--ink)] transition-colors max-w-[240px] ${
@@ -100,20 +107,22 @@ export function CountryFilter({
               className="w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[12px] text-[var(--ink)] outline-none focus:border-[var(--border-strong)]"
             />
           </div>
-          <Option label="All countries" selected={selected.length === 0} onClick={() => onChange([])} />
-          {markets.length > 0 && (
-            <Option
-              label={`Our markets (${markets.join(', ')})`}
-              selected={label === 'Our markets'}
-              onClick={() => onChange([...markets])}
-            />
-          )}
-          <div className="border-t border-[var(--border)]" />
-          <div className="max-h-64 overflow-y-auto">
-            {shown.map((c) => (
-              <Option key={c} code={c} label={countryName(c)} selected={selected.includes(c)} onClick={() => toggle(c)} />
-            ))}
-            {shown.length === 0 && <p className="px-3 py-2 text-[12px] text-[var(--muted)]">No country matches</p>}
+          <div role="menu" aria-label="Countries">
+            <Option label="All countries" selected={selected.length === 0} onClick={() => onChange([])} />
+            {markets.length > 0 && (
+              <Option
+                label={`Our markets (${markets.join(', ')})`}
+                selected={label === 'Our markets'}
+                onClick={() => onChange([...markets])}
+              />
+            )}
+            <div role="separator" className="border-t border-[var(--border)]" />
+            <div className="max-h-64 overflow-y-auto">
+              {shown.map((c) => (
+                <Option key={c} code={c} label={countryName(c)} selected={selected.includes(c)} onClick={() => toggle(c)} />
+              ))}
+              {shown.length === 0 && <p className="px-3 py-2 text-[12px] text-[var(--muted)]">No country matches</p>}
+            </div>
           </div>
         </div>
       )}

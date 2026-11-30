@@ -33,7 +33,7 @@ export function RealKeywordsTab({
   domainFilter?: string
   onBack: () => void
 }) {
-  const { isAdmin } = useOutletContext<RROutletContext>()
+  const { isAdmin, snapshotsLoading } = useOutletContext<RROutletContext>()
   const [searchParams, setSearchParams] = useSearchParams()
   const { gsite, days } = readGscParams(searchParams)
   const site = defaultSite(brand, domainFilter, searchParams.get('site'), gsite)
@@ -88,9 +88,10 @@ export function RealKeywordsTab({
   const split = useMemo(() => splitByTracked(allRows ?? [], latest?.records ?? [], site), [allRows, latest, site])
   const markets = useMemo(() => brandCountries(brand), [brand])
   const countryList = useMemo(() => {
+    // Google's countries by impressions, then any tracked-only ones (no Google rows) A to Z.
     const list = countriesOf(allRows ?? [])
-    for (const t of split.tracked) if (!list.includes(t.country)) list.push(t.country)
-    return list
+    const extra = [...new Set(split.tracked.map((t) => t.country))].filter((c) => !list.includes(c)).sort()
+    return [...list, ...extra]
   }, [allRows, split])
   const trackedRows = useMemo(
     () => sortView(filterView(split.tracked, { countries, search, page1 }), sort),
@@ -211,7 +212,11 @@ export function RealKeywordsTab({
         />
         {split.tracked.length === 0 ? (
           <p className="text-[12px] text-[var(--muted)]">
-            {latest ? `No Ahrefs keywords are tracked for ${site}.` : 'No Ahrefs week is loaded for this brand yet.'}
+            {latest
+              ? `No Ahrefs keywords are tracked for ${site}.`
+              : snapshotsLoading
+                ? 'Loading the Ahrefs week…'
+                : 'No Ahrefs week is loaded for this brand yet.'}
           </p>
         ) : (
           <KeywordTable rows={trackedRows} withAhrefs nrText={nrText} sort={sort} onSort={onSort} />
