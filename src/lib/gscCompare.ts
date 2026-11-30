@@ -55,7 +55,7 @@ export function summarizeCompare(cells: CompareCell[]): CompareSummary {
 /** What one site's Google answer means for the comparison. */
 export type SiteGsc =
   | { state: 'loading' }
-  | { state: 'ready'; index: Map<string, GscRow>; dataUpTo: string | null }
+  | { state: 'ready'; index: Map<string, GscRow>; dataUpTo: string | null; truncated: boolean }
   | { state: 'missing' }
   | { state: 'not_connected' }
   | { state: 'reconnect' }
@@ -67,5 +67,6 @@ export function toSiteGsc(result: GscKeywordsResult): SiteGsc {
     return { state: 'error', message: result.error }
   }
   if (result.property === null) return { state: 'missing' }
-  return { state: 'ready', index: gscIndex(result.rows ?? []), dataUpTo: result.dataUpTo ?? null }
+  // A cut list (Google's top 25,000 by clicks) can miss a tracked search, so "not in Google's data" is less sure.
+  return { state: 'ready', index: gscIndex(result.rows ?? []), dataUpTo: result.dataUpTo ?? null, truncated: result.truncated === true }
 }

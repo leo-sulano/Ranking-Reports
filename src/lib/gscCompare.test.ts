@@ -88,6 +88,13 @@ describe('toSiteGsc', () => {
     expect(s.index.get(gscKey('rooster bet', 'AU'))?.position).toBe(1.2)
   })
 
+  it('carries whether Google cut the list', () => {
+    const cut = toSiteGsc({ ok: true, property: 'sc-domain:big.com', dataUpTo: '2026-11-28', truncated: true, rows: [] })
+    const whole = toSiteGsc({ ok: true, property: 'sc-domain:x.com', dataUpTo: '2026-11-28', rows: [] })
+    expect(cut.state === 'ready' && cut.truncated).toBe(true)
+    expect(whole.state === 'ready' && whole.truncated).toBe(false)
+  })
+
   it('is ready and empty when the site had no searches', () => {
     const s = toSiteGsc({ ok: true, property: 'sc-domain:x.com', dataUpTo: null, rows: [] })
     expect(s.state === 'ready' && s.index.size).toBe(0)

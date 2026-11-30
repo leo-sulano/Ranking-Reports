@@ -1676,6 +1676,14 @@ function GoogleCompareBand({
         </span>,
       )
     }
+    const cut = sites.filter((s) => s.site?.state === 'ready' && s.site.truncated).map((s) => s.domain)
+    if (cut.length > 0) {
+      parts.push(
+        <span key="cut" title="Google answered with its top 25,000 searches by clicks, so some searches it has may show as G –.">
+          {`Google's list was cut for ${cut.join(', ')}`}
+        </span>,
+      )
+    }
     if (loading > 0) parts.push(`Loading Google data for ${loading} site${loading !== 1 ? 's' : ''}…`)
     if (missing.length > 0) parts.push(`Not in Search Console: ${missing.join(', ')}`)
     if (failed.length > 0) {
