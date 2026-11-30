@@ -287,8 +287,10 @@ function KeywordTable({
 }) {
   const cols = COLUMNS.filter((c) => withAhrefs || !c.ahrefsOnly)
   const dash = <span className="text-[var(--muted)]">–</span>
+  // shrink-0: in the tab's scrolling flex column an overflow box may otherwise be squeezed to a
+  // short, separately scrolling strip.
   return (
-    <div className="overflow-x-auto rounded-[10px] border border-[var(--border)] bg-[var(--surface)]">
+    <div className="shrink-0 overflow-x-auto rounded-[10px] border border-[var(--border)] bg-[var(--surface)]">
       <table className="w-full border-collapse text-[12px]">
         <thead>
           <tr className="border-b border-[var(--border)] text-[10px] uppercase tracking-[0.08em] text-[var(--muted)]">
