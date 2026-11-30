@@ -21,21 +21,18 @@ export function countryName(code: string): string {
 }
 
 /**
- * The Google tab's country picker: a button that opens a list with a search box, "All countries",
- * an "Our markets" shortcut and a tick box per country. Looks like the Rankings tab's Sites dropdown.
- * An empty selection means every country.
+ * The Google tab's country picker for searches outside our markets: a button that opens a list
+ * with a search box, "All countries" and a tick box per country. Looks like the Rankings tab's
+ * Sites dropdown. An empty selection means every country.
  */
 export function CountryFilter({
   options,
   selected,
-  markets,
   onChange,
 }: {
   /** Countries in the data, most impressions first. */
   options: string[]
   selected: string[]
-  /** The brand's markets, for the "Our markets" shortcut. */
-  markets: string[]
   onChange: (next: string[]) => void
 }) {
   const [open, setOpen] = useState(false)
@@ -65,7 +62,7 @@ export function CountryFilter({
     }
   }, [open])
 
-  const label = countryFilterLabel(selected, markets)
+  const label = countryFilterLabel(selected)
   const shown = useMemo(() => {
     const q = find.trim().toLowerCase()
     if (!q) return options
@@ -109,13 +106,6 @@ export function CountryFilter({
           </div>
           <div role="menu" aria-label="Countries">
             <Option label="All countries" selected={selected.length === 0} onClick={() => onChange([])} />
-            {markets.length > 0 && (
-              <Option
-                label={`Our markets (${markets.join(', ')})`}
-                selected={label === 'Our markets'}
-                onClick={() => onChange([...markets])}
-              />
-            )}
             <div role="separator" className="border-t border-[var(--border)]" />
             <div className="max-h-64 overflow-y-auto">
               {shown.map((c) => (
