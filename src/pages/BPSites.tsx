@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useOutletContext, useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import type { Brand, EditCellMatcher, EditCellPatch, RankingRecord, RROutletContext, Snapshot, SnapshotMeta } from '../types'
 import { BRANDS, BRAND_BY_NAME, BRAND_BY_SLUG, BRAND_LOGO_COLORS, BRAND_FAVICONS, COUNTRY_LABELS, DOMAIN_TO_BRAND, brandCountries, brandToSlug, isReported } from '../lib/brands'
@@ -17,6 +17,8 @@ import { BrandTabs } from '../components/BrandTabs'
 import { RealKeywordsTab } from '../components/RealKeywordsTab'
 import { readGscParams, withView } from '../lib/gscView'
 import { gscToastFor, withoutGscParams } from '../lib/gscToast'
+import { AGREE_WITHIN, compareCell, gscKey, summarizeCompare, type CompareCell, type CompareSummary, type SiteGsc } from '../lib/gscCompare'
+import { useGscCompare } from '../lib/useGscCompare'
 
 type EditCellFn = (snapshotId: string, matcher: EditCellMatcher, patch: EditCellPatch) => Promise<void>
 
@@ -521,6 +523,23 @@ function BrandView({
     return { rows, asOf: discovery.completedAt }
   }, [discovery, tracked, brand, showMain, mainDomain, visibleBpDomains, countryOrder, activeCountries, kwFilter, kwExact, posFilter, cardFilter])
 
+  // "Compare with Google" (?compare=google): Google's last 7 days beside each
+  // Ahrefs cell of the latest week. Nothing is fetched while it is off.
+  const compareGoogle = searchParams.get('compare') === 'google'
+  const toggleCompareGoogle = () => {
+    setSearchParams((prev) => {
+      const p = new URLSearchParams(prev)
+      if (p.get('compare') === 'google') p.delete('compare')
+      else p.set('compare', 'google')
+      return p
+    }, { replace: true })
+  }
+  const compareDomains = useMemo(
+    () => [...(showMain ? [mainDomain] : []), ...visibleBpDomains.map((d) => d.toLowerCase())],
+    [showMain, mainDomain, visibleBpDomains],
+  )
+  const googleSites = useGscCompare(compareDomains, compareGoogle)
+
   return (
     <>
       {/* Back + brand header */}
@@ -660,6 +679,21 @@ function BrandView({
               </button>
             </div>
 
+            <button
+              type="button"
+              aria-pressed={compareGoogle}
+              onClick={toggleCompareGoogle}
+              title={`Show Google's average position (last 7 days) under each Ahrefs position in the latest week. They agree when within ${AGREE_WITHIN} positions.`}
+              className="px-3 py-1 rounded-full text-[12px] font-sans border transition-all whitespace-nowrap"
+              style={
+                compareGoogle
+                  ? { background: 'var(--border-strong)', color: 'var(--ink)', borderColor: 'transparent', fontWeight: 700 }
+                  : { background: 'var(--surface)', color: 'var(--text-2)', borderColor: 'var(--border)' }
+              }
+            >
+              Compare with Google
+            </button>
+
             {posFilter !== 'all' && (
               <div className="flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-semibold"
                 style={{ background: 'var(--info-surface)', borderColor: 'var(--info-border)', color: 'var(--info)' }}>
@@ -736,6 +770,7 @@ function BrandView({
                         onEditCell={onEditCell}
                         isLatest={snap.id === latestSnap?.id}
                         found={snap.id === latestSnap?.id ? found : null}
+                        google={compareGoogle && snap.id === latestSnap?.id ? googleSites : null}
                         pinnedDomains={pinnedDomains}
                         onTogglePin={togglePinnedDomain}
                       />
@@ -1128,6 +1163,7 @@ function SnapshotMatrix({
   onEditCell,
   isLatest,
   found,
+  google,
   pinnedDomains,
   onTogglePin,
 }: {
@@ -1146,6 +1182,8 @@ function SnapshotMatrix({
   isLatest: boolean
   /** Untracked keywords from Ahrefs' index, shown under the tracked ones (latest week only). */
   found: { rows: FoundRow[]; asOf: string | null } | null
+  /** Google's answer per site (lower-case domain) while "Compare with Google" is on; latest week only. */
+  google: Record<string, SiteGsc> | null
   pinnedDomains: string[]
   onTogglePin: (domainKey: string) => void
 }) {
@@ -1344,6 +1382,27 @@ function SnapshotMatrix({
     return map
   }, [snapshot])
 
+  // Each shown Ahrefs cell against Google's row for the same search and country.
+  const googleCellFor = (kw: string, dk: string, country: string, rec: RankingRecord): CompareCell | null => {
+    const site = google?.[dk]
+    return site?.state === 'ready' ? compareCell(rec.position, site.index.get(gscKey(kw, country))) : null
+  }
+  const googleSummary = useMemo<CompareSummary | null>(() => {
+    if (!google) return null
+    const cells: CompareCell[] = []
+    for (const { key: kw } of keywords) {
+      for (const g of groups) {
+        const site = google[g.dk]
+        if (site?.state !== 'ready') continue
+        for (const c of visibleCountries) {
+          const rec = lookup[kw]?.[g.dk]?.[c]
+          if (rec) cells.push(compareCell(rec.position, site.index.get(gscKey(kw, c))))
+        }
+      }
+    }
+    return summarizeCompare(cells)
+  }, [google, keywords, groups, visibleCountries, lookup])
+
   return (
     <div
       className="bg-[var(--mx-bg)] rounded-[6px] text-[var(--mx-ink)] shrink-0 w-full"
@@ -1389,6 +1448,14 @@ function SnapshotMatrix({
           ))}
         </div>
       </div>
+
+      {google && googleSummary && (
+        <GoogleCompareBand
+          sites={groups.map((g) => ({ domain: g.domain, site: google[g.dk] }))}
+          summary={googleSummary}
+          borderStyle={borderStyle}
+        />
+      )}
 
       {/* Horizontal matrix */}
       <div ref={scrollRef} className="overflow-x-auto">
@@ -1496,6 +1563,7 @@ function SnapshotMatrix({
                         }}
                       >
                         {rec ? <PosBadge record={rec} crossSnapPrevPos={crossSnapPrevPos} nrLabel={nrLabel} /> : <span className="text-[var(--mx-dash)] text-[11px]">–</span>}
+                        {google && rec && <GoogleLine site={google[g.dk]} cell={googleCellFor(kw, g.dk, c, rec)} />}
                       </td>
                     )
                   })
@@ -1562,6 +1630,98 @@ function SnapshotMatrix({
           </tbody>
         </table>
       </div>
+    </div>
+  )
+}
+
+// ─── Compare with Google ──────────────────────────────────────────────────────
+
+/** The line under the latest week's date band while "Compare with Google" is on. */
+function GoogleCompareBand({
+  sites,
+  summary,
+  borderStyle,
+}: {
+  sites: { domain: string; site: SiteGsc | undefined }[]
+  summary: CompareSummary
+  borderStyle: string
+}) {
+  const stateOf = (s: SiteGsc | undefined) => s?.state ?? 'loading'
+  let parts: ReactNode[]
+  if (sites.some((s) => stateOf(s.site) === 'not_connected')) {
+    parts = ["Google Search Console isn't connected. An admin can connect it on the Users page."]
+  } else if (sites.some((s) => stateOf(s.site) === 'reconnect')) {
+    parts = ['The Google connection needs to be reconnected. An admin can do it on the Users page.']
+  } else {
+    const loading = sites.filter((s) => stateOf(s.site) === 'loading').length
+    const missing = sites.filter((s) => s.site?.state === 'missing').map((s) => s.domain)
+    const failed = sites.filter((s) => s.site?.state === 'error')
+    let upTo: string | null = null
+    for (const { site } of sites) {
+      if (site?.state === 'ready' && site.dataUpTo && (!upTo || site.dataUpTo > upTo)) upTo = site.dataUpTo
+    }
+    parts = [`Google, last 7 days${upTo ? ` to ${formatDisplayDate(upTo)}` : ''}`]
+    if (summary.percent !== null) {
+      parts.push(
+        <span key="pct">
+          <strong className="text-[var(--mx-ink)]">Ahrefs agrees with Google on {summary.percent}%</strong>
+          {` of ${summary.comparable} cell${summary.comparable !== 1 ? 's' : ''} (within ${AGREE_WITHIN} positions)`}
+        </span>,
+      )
+    }
+    if (summary.noGoogle > 0) {
+      parts.push(
+        <span key="nog" title="Google leaves rare searches out, so these cells are not counted.">
+          {`${summary.noGoogle} not in Google's data`}
+        </span>,
+      )
+    }
+    if (loading > 0) parts.push(`Loading Google data for ${loading} site${loading !== 1 ? 's' : ''}…`)
+    if (missing.length > 0) parts.push(`Not in Search Console: ${missing.join(', ')}`)
+    if (failed.length > 0) {
+      parts.push(
+        <span key="err" title={failed.map((f) => (f.site?.state === 'error' ? `${f.domain}: ${f.site.message}` : f.domain)).join('\n')}>
+          {`Google didn't answer for ${failed.map((f) => f.domain).join(', ')}`}
+        </span>,
+      )
+    }
+  }
+  return (
+    <div
+      className="px-4 py-1.5 text-[11px] flex flex-wrap gap-x-2 gap-y-0.5"
+      style={{ background: 'var(--mx-subhead-bg)', color: 'var(--mx-ink-soft)', borderBottom: borderStyle }}
+    >
+      {parts.map((p, i) => (
+        <Fragment key={i}>
+          {i > 0 && <span aria-hidden="true">·</span>}
+          {p}
+        </Fragment>
+      ))}
+    </div>
+  )
+}
+
+/** Google's figure under one Ahrefs position: ✓ when they agree, ✗ when they don't. */
+function GoogleLine({ site, cell }: { site: SiteGsc | undefined; cell: CompareCell | null }) {
+  if (!site || site.state === 'loading') {
+    return <div className="text-[10px] leading-tight text-[var(--mx-dash)]">G …</div>
+  }
+  if (!cell || cell.kind === 'no-ahrefs') return null
+  if (cell.kind === 'no-google' || !cell.google) {
+    const why = "Google has no data for this search here in the last 7 days. It leaves rare searches out."
+    return <div className="text-[10px] leading-tight text-[var(--mx-dash)]" title={why} aria-label={why}>G –</div>
+  }
+  const g = cell.google
+  const agree = cell.kind === 'agree'
+  const label = `Google, last 7 days: average position ${g.position.toFixed(1)}, ${g.clicks.toLocaleString()} clicks, ${g.impressions.toLocaleString()} impressions. ${agree ? 'Agrees with Ahrefs.' : 'Differs from Ahrefs.'}`
+  return (
+    <div
+      className="text-[10px] leading-tight whitespace-nowrap"
+      style={{ color: agree ? 'var(--mx-ink-soft)' : 'var(--warn)', fontWeight: agree ? 400 : 700 }}
+      title={label}
+      aria-label={label}
+    >
+      G {g.position.toFixed(1)} {agree ? '✓' : '✗'}
     </div>
   )
 }
