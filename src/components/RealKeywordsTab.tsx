@@ -22,9 +22,10 @@ const AHREFS_POSITION_TIP = "Ahrefs' best position for this search in Site Explo
 const FIELD =
   'rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[12px] text-[var(--ink)] hover:border-[var(--border-strong)]'
 
+/** `key` is the site and period the answer is for: an answer for another one counts as loading. */
 type Load =
   | { status: 'loading' }
-  | { status: 'done'; result: GscKeywordsResult }
+  | { status: 'done'; key: string; result: GscKeywordsResult }
 
 export function RealKeywordsTab({
   brand,
@@ -44,7 +45,12 @@ export function RealKeywordsTab({
   const site = defaultSite(brand, domainFilter, searchParams.get('site'), gsite)
   const sites = useMemo(() => reportedBpDomains(brand), [brand])
 
-  const [load, setLoad] = useState<Load>({ status: 'loading' })
+  const [stored, setLoad] = useState<Load>({ status: 'loading' })
+  // The effect below marks a new site or period as loading only after the first render, which
+  // would otherwise pair the old answer with the new site for one frame (an official site's
+  // Ahrefs view flashing under a Google site, or the other way round).
+  const loadKey = `${site}|${days}`
+  const load: Load = stored.status === 'done' && stored.key !== loadKey ? { status: 'loading' } : stored
   const [attempt, setAttempt] = useState(0)
   const [countries, setCountries] = useState<string[]>([])
   const [search, setSearch] = useState('')
@@ -69,23 +75,26 @@ export function RealKeywordsTab({
   // Fetch on mount and on a site or period change; the previous request is aborted.
   useEffect(() => {
     const ctrl = new AbortController()
+    const key = `${site}|${days}`
     setLoad({ status: 'loading' })
     fetchGscKeywords(site, days, ctrl.signal).then(
-      (result) => { if (!ctrl.signal.aborted) setLoad({ status: 'done', result }) },
+      (result) => { if (!ctrl.signal.aborted) setLoad({ status: 'done', key, result }) },
       () => {
         if (!ctrl.signal.aborted) {
-          setLoad({ status: 'done', result: { ok: false, error: 'Could not reach the dashboard server.' } })
+          setLoad({ status: 'done', key, result: { ok: false, error: 'Could not reach the dashboard server.' } })
         }
       },
     )
     return () => ctrl.abort()
   }, [site, days, attempt])
 
-  // A new site starts with clean filters.
+  // A new site starts with clean filters, and with the list's default sort: a Clicks sort
+  // chosen on a Google site means nothing on an Ahrefs one, which has no clicks.
   useEffect(() => {
     setCountries([])
     setSearch('')
     setPage1(false)
+    setSort(DEFAULT_SORT)
   }, [site])
   useEffect(() => setShown(PAGE_STEP), [countries, search, page1, sort, site, days])
   useEffect(() => setShownMatrix(PAGE_STEP), [search, page1, matrixSort, site, days])
@@ -247,6 +256,12 @@ export function RealKeywordsTab({
         )}
 
         <SectionTitle title="Our markets" detail={markets.join(', ')} />
+        {source === 'ahrefs' && discovery.status === 'error' && (
+          // Tracked keywords still show (Rank Tracker); say why the Site Explorer part is empty.
+          <p className="text-[12px] text-[var(--muted)]">
+            Ahrefs' Site Explorer keywords couldn't be loaded, so only the Rank Tracker positions are shown. Reload the page to try again.
+          </p>
+        )}
         <p className="text-[11px] text-[var(--muted)]">
           {source === 'google'
             ? "Each cell is Google's average position, with its impressions in brackets."
