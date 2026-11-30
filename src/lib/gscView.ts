@@ -1,5 +1,7 @@
-import { brandCountries, isReported, type Brand } from './brands'
+import { brandCountries, isReported, normalizeCountry, type Brand } from './brands'
 import type { GscRow } from '../../api/_lib/gsc.js'
+import { gscKey } from './gscCompare'
+import { parsePosition } from './parser'
 
 export type GscFilters = { countries: string[]; search: string; page1: boolean }
 export type GscView = 'rankings' | 'google'
@@ -8,20 +10,113 @@ export type GscDays = 7 | 28 | 90
 /** How many rows the table adds each time "Show more" is pressed. */
 export const PAGE_STEP = 200
 
-export function filterRows(rows: GscRow[], f: GscFilters): GscRow[] {
+/** One row of either table: a Google search, or a tracked keyword Google has no data for (Google figures null). */
+export type ViewRow = {
+  query: string
+  country: string
+  /** This site's latest Ahrefs position; null when the search is not tracked or has no position. */
+  ahrefs: number | 'NR' | null
+  position: number | null
+  clicks: number | null
+  impressions: number | null
+}
+
+/**
+ * Splits Google's searches for `site` into the ones on that site's Ahrefs list in that country
+ * (with the Ahrefs position) and the rest. Tracked keywords Google has no data for stay in the
+ * first list with empty Google figures. Records outside the brand's reported markets don't count.
+ */
+export function splitByTracked(
+  rows: GscRow[],
+  records: ReadonlyArray<{ domain: string; keyword: string; country: string; position: string }>,
+  site: string,
+): { tracked: ViewRow[]; others: ViewRow[] } {
+  const google = new Map<string, GscRow>()
+  for (const row of rows) google.set(gscKey(row.query, row.country), row)
+
+  const tracked: ViewRow[] = []
+  const seen = new Set<string>()
+  for (const rec of records) {
+    if (rec.domain.toLowerCase() !== site.toLowerCase() || !isReported(rec.domain, rec.country)) continue
+    const country = normalizeCountry(rec.country)
+    const key = gscKey(rec.keyword, country)
+    if (!country || seen.has(key)) continue
+    seen.add(key)
+    const g = google.get(key)
+    tracked.push({
+      query: rec.keyword,
+      country,
+      ahrefs: parsePosition(rec.position),
+      position: g?.position ?? null,
+      clicks: g?.clicks ?? null,
+      impressions: g?.impressions ?? null,
+    })
+  }
+
+  const others: ViewRow[] = []
+  for (const row of rows) {
+    if (seen.has(gscKey(row.query, row.country))) continue
+    others.push({ query: row.query, country: row.country, ahrefs: null, position: row.position, clicks: row.clicks, impressions: row.impressions })
+  }
+  return { tracked, others }
+}
+
+export function filterView(rows: ViewRow[], f: GscFilters): ViewRow[] {
   const q = f.search.trim().toLowerCase()
   return rows.filter(
     (r) =>
       (f.countries.length === 0 || f.countries.includes(r.country)) &&
       (!q || r.query.toLowerCase().includes(q)) &&
-      (!f.page1 || r.position <= 10),
+      (!f.page1 || (r.position !== null && r.position <= 10)),
   )
 }
 
-export function sortByImpressions(rows: GscRow[]): GscRow[] {
-  return [...rows].sort(
-    (a, b) => b.impressions - a.impressions || b.clicks - a.clicks || a.query.localeCompare(b.query),
-  )
+export type SortKey = 'query' | 'country' | 'ahrefs' | 'position' | 'clicks' | 'impressions'
+export type Sort = { key: SortKey; dir: 'asc' | 'desc' }
+export const DEFAULT_SORT: Sort = { key: 'impressions', dir: 'desc' }
+
+/** "Not on page 1" sorts after every real position. */
+const NR_RANK = 1_000
+
+function sortValue(row: ViewRow, key: SortKey): string | number | null {
+  if (key === 'query' || key === 'country') return row[key]
+  if (key === 'ahrefs') return row.ahrefs === 'NR' ? NR_RANK : row.ahrefs
+  return row[key]
+}
+
+/**
+ * A sorted copy. Rows with no value for the column (no Google data, not tracked) go last in
+ * either direction; ties fall back to impressions (highest first), then search and country.
+ */
+export function sortView(rows: ViewRow[], sort: Sort): ViewRow[] {
+  const sign = sort.dir === 'asc' ? 1 : -1
+  const byImpressions = (a: ViewRow, b: ViewRow) => (b.impressions ?? -1) - (a.impressions ?? -1)
+  return [...rows].sort((a, b) => {
+    const x = sortValue(a, sort.key)
+    const y = sortValue(b, sort.key)
+    if (x === null || y === null) {
+      if (x !== y) return x === null ? 1 : -1
+    } else {
+      const c = typeof x === 'string' ? x.localeCompare(y as string) : x - (y as number)
+      if (c !== 0) return sign * c
+    }
+    return byImpressions(a, b) || a.query.localeCompare(b.query) || a.country.localeCompare(b.country)
+  })
+}
+
+/** Clicking a header: the same column flips; a new one starts with counts highest first, positions and text from the top. */
+export function nextSort(current: Sort, key: SortKey): Sort {
+  if (current.key === key) return { key, dir: current.dir === 'asc' ? 'desc' : 'asc' }
+  return { key, dir: key === 'clicks' || key === 'impressions' ? 'desc' : 'asc' }
+}
+
+/** What the Countries button says. */
+export function countryFilterLabel(selected: string[], markets: string[]): string {
+  if (selected.length === 0) return 'All countries'
+  if (markets.length > 0 && selected.length === markets.length && markets.every((m) => selected.includes(m))) {
+    return 'Our markets'
+  }
+  return selected.length <= 3 ? selected.join(', ') : `${selected.length} countries`
 }
 
 export function countriesOf(rows: GscRow[]): string[] {

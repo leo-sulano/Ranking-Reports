@@ -68,6 +68,13 @@ export function BPSites() {
     [ctx.snapshotMeta],
   )
   const activeBrand = brandSlug ? (BRAND_BY_SLUG[brandSlug] ?? null) : null
+  // The latest week with this brand's reported rows (BrandView's "latest"): the Google tab
+  // marks the searches on its Ahrefs list.
+  const latestBrandSnap = useMemo(() => {
+    if (!activeBrand) return null
+    const domains = new Set(activeBrand.domains.map((d) => d.toLowerCase()))
+    return bpSnapshots.find((s) => s.records.some((r) => domains.has(r.domain.toLowerCase()) && isReported(r.domain, r.country))) ?? null
+  }, [activeBrand, bpSnapshots])
 
   // gsc-callback lands here with ?gsc=connected or ?gsc=error&reason=...: say it once, then clean the URL.
   const { addToast } = ctx
@@ -87,7 +94,7 @@ export function BPSites() {
       <div className="flex min-h-0 flex-1 flex-col">
         <BrandTabs view={view} onChange={(v) => setSearchParams(withView(searchParams, v))} />
         {view === 'google' ? (
-          <RealKeywordsTab key={activeBrand.name} brand={activeBrand} domainFilter={domainFilter} onBack={() => navigate('/bp-sites')} />
+          <RealKeywordsTab key={activeBrand.name} brand={activeBrand} latest={latestBrandSnap} domainFilter={domainFilter} onBack={() => navigate('/bp-sites')} />
         ) : (
           <BrandView
             key={`${activeBrand.name}|${domainFilter ?? ''}`}

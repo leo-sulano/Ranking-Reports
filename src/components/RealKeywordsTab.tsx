@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useOutletContext, useSearchParams } from 'react-router-dom'
-import type { Brand, RROutletContext } from '../types'
+import type { Brand, RROutletContext, Snapshot } from '../types'
 import { fetchGscKeywords, startGscConnect, type GscKeywordsResult } from '../lib/gscApi'
 import {
-  PAGE_STEP, countriesOf, defaultSite, filterRows, readGscParams, reportedBpDomains, sortByImpressions,
-  type GscDays,
+  DEFAULT_SORT, PAGE_STEP, countriesOf, defaultSite, filterView, nextSort, readGscParams, reportedBpDomains,
+  sortView, splitByTracked, type GscDays, type Sort, type SortKey, type ViewRow,
 } from '../lib/gscView'
+import { brandCountries } from '../lib/brands'
+import { nrLabelFor } from '../lib/nrLabel'
 import { formatDisplayDate } from '../lib/parser'
+import { CountryFilter, countryName } from './CountryFilter'
 
 const AVG_POSITION_TIP =
   "Google's average position over the period, weighted by how often the site was shown. It is not a single check like the Rankings tab."
@@ -18,16 +21,19 @@ type Load =
   | { status: 'loading' }
   | { status: 'done'; result: GscKeywordsResult }
 
-function countryName(code: string): string {
-  try {
-    return new Intl.DisplayNames(['en'], { type: 'region' }).of(code) ?? code
-  } catch {
-    return code
-  }
-}
-
-export function RealKeywordsTab({ brand, domainFilter, onBack }: { brand: Brand; domainFilter?: string; onBack: () => void }) {
-  const { isAdmin } = useOutletContext<RROutletContext>()
+export function RealKeywordsTab({
+  brand,
+  latest,
+  domainFilter,
+  onBack,
+}: {
+  brand: Brand
+  /** The latest Ahrefs week for this brand: its keywords make up the "Tracked in Ahrefs" table. */
+  latest: Snapshot | null
+  domainFilter?: string
+  onBack: () => void
+}) {
+  const { isAdmin, snapshotsLoading } = useOutletContext<RROutletContext>()
   const [searchParams, setSearchParams] = useSearchParams()
   const { gsite, days } = readGscParams(searchParams)
   const site = defaultSite(brand, domainFilter, searchParams.get('site'), gsite)
@@ -38,6 +44,7 @@ export function RealKeywordsTab({ brand, domainFilter, onBack }: { brand: Brand;
   const [countries, setCountries] = useState<string[]>([])
   const [search, setSearch] = useState('')
   const [page1, setPage1] = useState(false)
+  const [sort, setSort] = useState<Sort>(DEFAULT_SORT)
   const [shown, setShown] = useState(PAGE_STEP)
   const [connectError, setConnectError] = useState<string | null>(null)
   const [connecting, setConnecting] = useState(false)
@@ -73,15 +80,29 @@ export function RealKeywordsTab({ brand, domainFilter, onBack }: { brand: Brand;
     setSearch('')
     setPage1(false)
   }, [site])
-  useEffect(() => setShown(PAGE_STEP), [countries, search, page1, site, days])
+  useEffect(() => setShown(PAGE_STEP), [countries, search, page1, sort, site, days])
 
   const result = load.status === 'done' && load.result.ok ? load.result : null
   const allRows = result?.rows
-  const countryList = useMemo(() => countriesOf(allRows ?? []), [allRows])
-  const sorted = useMemo(
-    () => sortByImpressions(filterRows(allRows ?? [], { countries, search, page1 })),
-    [allRows, countries, search, page1],
+  // Searches on this site's Ahrefs list (with the Ahrefs position) on top, the rest below.
+  const split = useMemo(() => splitByTracked(allRows ?? [], latest?.records ?? [], site), [allRows, latest, site])
+  const markets = useMemo(() => brandCountries(brand), [brand])
+  const countryList = useMemo(() => {
+    // Google's countries by impressions, then any tracked-only ones (no Google rows) A to Z.
+    const list = countriesOf(allRows ?? [])
+    const extra = [...new Set(split.tracked.map((t) => t.country))].filter((c) => !list.includes(c)).sort()
+    return [...list, ...extra]
+  }, [allRows, split])
+  const trackedRows = useMemo(
+    () => sortView(filterView(split.tracked, { countries, search, page1 }), sort),
+    [split, countries, search, page1, sort],
   )
+  const otherRows = useMemo(
+    () => sortView(filterView(split.others, { countries, search, page1 }), sort),
+    [split, countries, search, page1, sort],
+  )
+  const nrText = latest ? nrLabelFor(latest).text : 'Not on page 1'
+  const onSort = (key: SortKey) => setSort((s) => nextSort(s, key))
 
   async function connect() {
     setConnecting(true)
@@ -164,6 +185,7 @@ export function RealKeywordsTab({ brand, domainFilter, onBack }: { brand: Brand;
     body = (
       <>
         <div className="flex flex-wrap items-center gap-2">
+          <CountryFilter options={countryList} selected={countries} markets={markets} onChange={setCountries} />
           <input
             type="search"
             aria-label="Search keywords"
@@ -177,70 +199,32 @@ export function RealKeywordsTab({ brand, domainFilter, onBack }: { brand: Brand;
             Page 1 only
           </label>
           <span className="font-mono text-[11px] text-[var(--muted)] sm:ml-auto">
-            {sorted.length.toLocaleString()} of {allRows.length.toLocaleString()} searches
+            {trackedRows.length.toLocaleString()} tracked · {otherRows.length.toLocaleString()} also ranking
           </span>
-        </div>
-        <div className="flex items-start gap-2">
-        <div className="flex max-h-24 flex-wrap items-center gap-1.5 overflow-y-auto" role="group" aria-label="Countries">
-          {countryList.map((c) => {
-            const on = countries.includes(c)
-            return (
-              <button
-                key={c}
-                title={countryName(c)}
-                aria-pressed={on}
-                onClick={() => setCountries(on ? countries.filter((x) => x !== c) : [...countries, c])}
-                className={`rounded-full border px-2 py-0.5 font-mono text-[11px] transition-colors ${
-                  on
-                    ? 'border-[var(--border-strong)] bg-[var(--surface-2)] text-[var(--ink)]'
-                    : 'border-[var(--border)] text-[var(--muted)] hover:text-[var(--ink)]'
-                }`}
-              >
-                {c}
-              </button>
-            )
-          })}
-        </div>
-        {countries.length > 0 && (
-          <button
-            onClick={() => setCountries([])}
-            className="shrink-0 rounded-full border border-[var(--border)] px-2 py-0.5 text-[11px] font-semibold text-[var(--text-2)] hover:text-[var(--ink)]"
-          >
-            Clear
-          </button>
-        )}
         </div>
         {result?.truncated && (
           <p className="text-[12px] text-[var(--muted)]">Showing the top 25,000 searches by clicks</p>
         )}
-        <div className="overflow-x-auto rounded-[10px] border border-[var(--border)] bg-[var(--surface)]">
-          <table className="w-full border-collapse text-[12px]">
-            <thead>
-              <tr className="border-b border-[var(--border)] text-left text-[10px] uppercase tracking-[0.08em] text-[var(--muted)]">
-                <th className="px-2 py-2 sm:px-3 font-semibold">Search</th>
-                <th className="px-2 py-2 sm:px-3 font-semibold">Country</th>
-                <th className="px-2 py-2 sm:px-3 text-right font-semibold" title={AVG_POSITION_TIP}>Avg position</th>
-                <th className="px-2 py-2 sm:px-3 text-right font-semibold">Clicks</th>
-                <th className="px-2 py-2 sm:px-3 text-right font-semibold">Impressions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {sorted.slice(0, shown).map((r) => (
-                <tr key={`${r.query}|${r.country}`} className="border-b border-[var(--border)] last:border-b-0">
-                  <td className="px-2 py-2 sm:px-3 text-[var(--ink)]">{r.query}</td>
-                  <td className="px-2 py-2 sm:px-3 font-mono text-[var(--text-2)]" title={countryName(r.country)}>{r.country}</td>
-                  <td className="px-2 py-2 sm:px-3 text-right font-mono text-[var(--ink)]">{r.position.toFixed(1)}</td>
-                  <td className="px-2 py-2 sm:px-3 text-right font-mono text-[var(--text-2)]">{r.clicks.toLocaleString()}</td>
-                  <td className="px-2 py-2 sm:px-3 text-right font-mono text-[var(--text-2)]">{r.impressions.toLocaleString()}</td>
-                </tr>
-              ))}
-              {sorted.length === 0 && (
-                <tr><td colSpan={5} className="px-3 py-4 text-[var(--muted)]">Nothing matches the filters.</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-        {sorted.length > shown && (
+
+        <SectionTitle
+          title="Tracked in Ahrefs"
+          detail={latest ? `week of ${latest.displayDate} · ${trackedRows.length.toLocaleString()}` : null}
+        />
+        {split.tracked.length === 0 ? (
+          <p className="text-[12px] text-[var(--muted)]">
+            {latest
+              ? `No Ahrefs keywords are tracked for ${site}.`
+              : snapshotsLoading
+                ? 'Loading the Ahrefs week…'
+                : 'No Ahrefs week is loaded for this brand yet.'}
+          </p>
+        ) : (
+          <KeywordTable rows={trackedRows} withAhrefs nrText={nrText} sort={sort} onSort={onSort} />
+        )}
+
+        <SectionTitle title="Also ranking on Google · not tracked" detail={otherRows.length.toLocaleString()} />
+        <KeywordTable rows={otherRows.slice(0, shown)} withAhrefs={false} nrText={nrText} sort={sort} onSort={onSort} />
+        {otherRows.length > shown && (
           <button
             onClick={() => setShown((n) => n + PAGE_STEP)}
             className="self-start rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-[12px] font-semibold text-[var(--text-2)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
@@ -270,6 +254,93 @@ export function RealKeywordsTab({ brand, domainFilter, onBack }: { brand: Brand;
       </div>
       {header}
       {body}
+    </div>
+  )
+}
+
+function SectionTitle({ title, detail }: { title: string; detail: string | null }) {
+  return (
+    <h2 className="mt-2 text-[10px] font-semibold uppercase tracking-[0.08em] text-[var(--muted)]">
+      {title}
+      {detail && <span className="font-normal normal-case tracking-normal"> · {detail}</span>}
+    </h2>
+  )
+}
+
+const COLUMNS: { key: SortKey; label: string; numeric: boolean; ahrefsOnly?: boolean; title?: string }[] = [
+  { key: 'query', label: 'Search', numeric: false },
+  { key: 'country', label: 'Country', numeric: false },
+  { key: 'ahrefs', label: 'Ahrefs', numeric: true, ahrefsOnly: true, title: "This site's position in the latest Ahrefs week" },
+  { key: 'position', label: 'Avg position', numeric: true, title: AVG_POSITION_TIP },
+  { key: 'clicks', label: 'Clicks', numeric: true },
+  { key: 'impressions', label: 'Impressions', numeric: true },
+]
+
+/** One of the two tables. Clicking a header sorts both (the sort is shared). */
+function KeywordTable({
+  rows,
+  withAhrefs,
+  nrText,
+  sort,
+  onSort,
+}: {
+  rows: ViewRow[]
+  withAhrefs: boolean
+  nrText: string
+  sort: Sort
+  onSort: (key: SortKey) => void
+}) {
+  const cols = COLUMNS.filter((c) => withAhrefs || !c.ahrefsOnly)
+  const dash = <span className="text-[var(--muted)]">–</span>
+  // shrink-0: in the tab's scrolling flex column an overflow box may otherwise be squeezed to a
+  // short, separately scrolling strip.
+  return (
+    <div className="shrink-0 overflow-x-auto rounded-[10px] border border-[var(--border)] bg-[var(--surface)]">
+      <table className="w-full border-collapse text-[12px]">
+        <thead>
+          <tr className="border-b border-[var(--border)] text-[10px] uppercase tracking-[0.08em] text-[var(--muted)]">
+            {cols.map((c) => {
+              const active = sort.key === c.key
+              return (
+                <th
+                  key={c.key}
+                  aria-sort={active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                  className={`px-2 py-2 sm:px-3 font-semibold ${c.numeric ? 'text-right' : 'text-left'}`}
+                  title={c.title}
+                >
+                  <button
+                    type="button"
+                    onClick={() => onSort(c.key)}
+                    className={`inline-flex items-center gap-1 uppercase tracking-[0.08em] hover:text-[var(--ink)] ${active ? 'text-[var(--ink)]' : ''}`}
+                  >
+                    {c.label}
+                    <span aria-hidden="true" className={active ? '' : 'opacity-0'}>{active && sort.dir === 'asc' ? '▲' : '▼'}</span>
+                  </button>
+                </th>
+              )
+            })}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={`${r.query}|${r.country}`} className="border-b border-[var(--border)] last:border-b-0">
+              <td className="px-2 py-2 sm:px-3 text-[var(--ink)]">{r.query}</td>
+              <td className="px-2 py-2 sm:px-3 font-mono text-[var(--text-2)]" title={countryName(r.country)}>{r.country}</td>
+              {withAhrefs && (
+                <td className="px-2 py-2 sm:px-3 text-right font-mono text-[var(--ink)] whitespace-nowrap">
+                  {r.ahrefs === null ? dash : r.ahrefs === 'NR' ? <span className="font-sans text-[11px] text-[var(--text-2)]">{nrText}</span> : r.ahrefs}
+                </td>
+              )}
+              <td className="px-2 py-2 sm:px-3 text-right font-mono text-[var(--ink)]">{r.position === null ? dash : r.position.toFixed(1)}</td>
+              <td className="px-2 py-2 sm:px-3 text-right font-mono text-[var(--text-2)]">{r.clicks === null ? dash : r.clicks.toLocaleString()}</td>
+              <td className="px-2 py-2 sm:px-3 text-right font-mono text-[var(--text-2)]">{r.impressions === null ? dash : r.impressions.toLocaleString()}</td>
+            </tr>
+          ))}
+          {rows.length === 0 && (
+            <tr><td colSpan={cols.length} className="px-3 py-4 text-[var(--muted)]">Nothing matches the filters.</td></tr>
+          )}
+        </tbody>
+      </table>
     </div>
   )
 }
