@@ -11,15 +11,7 @@ export type GscDays = 7 | 28 | 90
 export const PAGE_STEP = 200
 
 /** One row of the "Other countries" list: a Google search outside the brand's markets. */
-export type ViewRow = {
-  query: string
-  country: string
-  /** Kept for the shared sort; always null in the other-countries list (nothing is tracked there). */
-  ahrefs: number | 'NR' | null
-  position: number | null
-  clicks: number | null
-  impressions: number | null
-}
+export type ViewRow = { query: string; country: string; position: number; clicks: number; impressions: number }
 
 /** One market's cell in the matrix: Google's figures (null when Google has none) and this site's Ahrefs position. */
 export type MatrixCell = { position: number | null; clicks: number | null; impressions: number | null; ahrefs: number | 'NR' | null }
@@ -66,11 +58,20 @@ export function buildMarketView(
   const otherCountries: ViewRow[] = []
   for (const g of rows) {
     if (!inMarket.has(g.country)) {
-      otherCountries.push({ query: g.query, country: g.country, ahrefs: null, position: g.position, clicks: g.clicks, impressions: g.impressions })
+      otherCountries.push({ query: g.query, country: g.country, position: g.position, clicks: g.clicks, impressions: g.impressions })
       continue
     }
     const row = rowFor(g.query, false)
-    Object.assign(row.cells[g.country], { position: g.position, clicks: g.clicks, impressions: g.impressions })
+    const cell = row.cells[g.country]
+    // Google keeps "x  y" and "x y" apart; they share a row here, so their figures are added
+    // and the position is averaged by impressions, like Google averages it.
+    const before = cell.impressions ?? 0
+    const total = before + g.impressions
+    cell.position = cell.position === null
+      ? g.position
+      : Math.round(((cell.position * before + g.position * g.impressions) / (total || 1)) * 10) / 10
+    cell.clicks = (cell.clicks ?? 0) + g.clicks
+    cell.impressions = total
     row.impressions = (row.impressions ?? 0) + g.impressions
   }
 
@@ -126,40 +127,22 @@ export function filterView(rows: ViewRow[], f: GscFilters): ViewRow[] {
     (r) =>
       (f.countries.length === 0 || f.countries.includes(r.country)) &&
       (!q || r.query.toLowerCase().includes(q)) &&
-      (!f.page1 || (r.position !== null && r.position <= 10)),
+      (!f.page1 || r.position <= 10),
   )
 }
 
-export type SortKey = 'query' | 'country' | 'ahrefs' | 'position' | 'clicks' | 'impressions'
+export type SortKey = 'query' | 'country' | 'position' | 'clicks' | 'impressions'
 export type Sort = { key: SortKey; dir: 'asc' | 'desc' }
 export const DEFAULT_SORT: Sort = { key: 'impressions', dir: 'desc' }
 
-/** "Not on page 1" sorts after every real position. */
-const NR_RANK = 1_000
-
-function sortValue(row: ViewRow, key: SortKey): string | number | null {
-  if (key === 'query' || key === 'country') return row[key]
-  if (key === 'ahrefs') return row.ahrefs === 'NR' ? NR_RANK : row.ahrefs
-  return row[key]
-}
-
-/**
- * A sorted copy. Rows with no value for the column (no Google data, not tracked) go last in
- * either direction; ties fall back to impressions (highest first), then search and country.
- */
+/** A sorted copy; ties fall back to impressions (highest first), then search and country. */
 export function sortView(rows: ViewRow[], sort: Sort): ViewRow[] {
   const sign = sort.dir === 'asc' ? 1 : -1
-  const byImpressions = (a: ViewRow, b: ViewRow) => (b.impressions ?? -1) - (a.impressions ?? -1)
   return [...rows].sort((a, b) => {
-    const x = sortValue(a, sort.key)
-    const y = sortValue(b, sort.key)
-    if (x === null || y === null) {
-      if (x !== y) return x === null ? 1 : -1
-    } else {
-      const c = typeof x === 'string' ? x.localeCompare(y as string) : x - (y as number)
-      if (c !== 0) return sign * c
-    }
-    return byImpressions(a, b) || a.query.localeCompare(b.query) || a.country.localeCompare(b.country)
+    const x = a[sort.key]
+    const y = b[sort.key]
+    const c = typeof x === 'string' ? x.localeCompare(y as string) : x - (y as number)
+    return sign * c || b.impressions - a.impressions || a.query.localeCompare(b.query) || a.country.localeCompare(b.country)
   })
 }
 
@@ -170,11 +153,8 @@ export function nextSort(current: Sort, key: SortKey): Sort {
 }
 
 /** What the Countries button says. */
-export function countryFilterLabel(selected: string[], markets: string[]): string {
+export function countryFilterLabel(selected: string[]): string {
   if (selected.length === 0) return 'All countries'
-  if (markets.length > 0 && selected.length === markets.length && markets.every((m) => selected.includes(m))) {
-    return 'Our markets'
-  }
   return selected.length <= 3 ? selected.join(', ') : `${selected.length} countries`
 }
 

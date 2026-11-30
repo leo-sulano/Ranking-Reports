@@ -188,7 +188,8 @@ export function RealKeywordsTab({
     }
   } else if (load.result.property === null) {
     body = note(`${site} isn't in the connected Search Console account`)
-  } else if (!allRows || allRows.length === 0) {
+  } else if ((!allRows || allRows.length === 0) && view.tracked.length === 0) {
+    // With tracked keywords the matrix still shows them (with dashes), as the design asks.
     body = note(`Google shows no searches for this site in the last ${days} days`)
   } else {
     body = (
@@ -240,7 +241,7 @@ export function RealKeywordsTab({
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-2">
-              <CountryFilter options={countryList} selected={countries} markets={[]} onChange={setCountries} />
+              <CountryFilter options={countryList} selected={countries} onChange={setCountries} />
             </div>
             <KeywordTable rows={otherRows.slice(0, shown)} sort={sort} onSort={onSort} />
             {otherRows.length > shown && <ShowMore onClick={() => setShown((n) => n + PAGE_STEP)} />}
@@ -311,7 +312,6 @@ function KeywordTable({
   onSort: (key: SortKey) => void
 }) {
   const cols = COLUMNS
-  const dash = <span className="text-[var(--muted)]">–</span>
   // shrink-0: in the tab's scrolling flex column an overflow box may otherwise be squeezed to a
   // short, separately scrolling strip.
   return (
@@ -346,9 +346,9 @@ function KeywordTable({
             <tr key={`${r.query}|${r.country}`} className="border-b border-[var(--border)] last:border-b-0">
               <td className="px-2 py-2 sm:px-3 text-[var(--ink)]">{r.query}</td>
               <td className="px-2 py-2 sm:px-3 font-mono text-[var(--text-2)]" title={countryName(r.country)}>{r.country}</td>
-              <td className="px-2 py-2 sm:px-3 text-right font-mono text-[var(--ink)]">{r.position === null ? dash : r.position.toFixed(1)}</td>
-              <td className="px-2 py-2 sm:px-3 text-right font-mono text-[var(--text-2)]">{r.clicks === null ? dash : r.clicks.toLocaleString()}</td>
-              <td className="px-2 py-2 sm:px-3 text-right font-mono text-[var(--text-2)]">{r.impressions === null ? dash : r.impressions.toLocaleString()}</td>
+              <td className="px-2 py-2 sm:px-3 text-right font-mono text-[var(--ink)]">{r.position.toFixed(1)}</td>
+              <td className="px-2 py-2 sm:px-3 text-right font-mono text-[var(--text-2)]">{r.clicks.toLocaleString()}</td>
+              <td className="px-2 py-2 sm:px-3 text-right font-mono text-[var(--text-2)]">{r.impressions.toLocaleString()}</td>
             </tr>
           ))}
           {rows.length === 0 && (

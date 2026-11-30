@@ -67,7 +67,14 @@ describe('buildMarketView', () => {
   it('lists searches outside our markets separately, tracked keywords included', () => {
     // DE is not a RoosterBet market, so the DE record is not tracked and its Google row goes here.
     expect(view.otherCountries.map((o) => `${o.query}|${o.country}`).sort()).toEqual(['rooster bet|GB', 'roosterbet bonus|DE'])
-    expect(view.otherCountries.every((o) => o.ahrefs === null)).toBe(true)
+    expect(view.otherCountries.find((o) => o.country === 'GB')).toEqual({ query: 'rooster bet', country: 'GB', position: 8.4, clicks: 1, impressions: 120 })
+  })
+
+  it('merges Google searches that differ only in spacing into one cell, weighting the position by impressions', () => {
+    const merged = buildMarketView([r('rooster  bet', 'AU', 2, 10, 100), r('rooster bet', 'AU', 4, 20, 300)], [], 'roosters.bet', MARKETS)
+    expect(merged.alsoRanking).toHaveLength(1)
+    expect(merged.alsoRanking[0].cells.AU).toEqual({ position: 3.5, clicks: 30, impressions: 400, ahrefs: null })
+    expect(merged.alsoRanking[0].impressions).toBe(400)
   })
 
   it('has every market in every row', () => {
@@ -126,11 +133,11 @@ describe('filterMatrix', () => {
   })
 })
 
-const v = (query: string, country: string, ahrefs: ViewRow['ahrefs'], position: number | null, clicks: number | null, impressions: number | null): ViewRow =>
-  ({ query, country, ahrefs, position, clicks, impressions })
+const v = (query: string, country: string, position: number, clicks: number, impressions: number): ViewRow =>
+  ({ query, country, position, clicks, impressions })
 
 describe('filterView', () => {
-  const VIEW = ROWS.map((x) => v(x.query, x.country, null, x.position, x.clicks, x.impressions))
+  const VIEW = ROWS.map((x) => v(x.query, x.country, x.position, x.clicks, x.impressions))
   it('empty countries means all', () => {
     expect(filterView(VIEW, { countries: [], search: '', page1: false })).toHaveLength(4)
   })
@@ -141,37 +148,32 @@ describe('filterView', () => {
     expect(filterView(VIEW, { countries: [], search: '  ROOSTER ', page1: false })).toHaveLength(1)
     expect(filterView(VIEW, { countries: [], search: 'o', page1: false })).toHaveLength(4)
   })
-  it('page1 means a Google position of 10 or better, so rows without Google data drop out', () => {
-    const withMissing = [...VIEW, v('tracked only', 'AU', 3, null, null, null)]
-    expect(filterView(withMissing, { countries: [], search: '', page1: true }).map((x) => x.query)).toEqual(['Rooster Bet', 'slots'])
+  it('page1 means a Google position of 10 or better', () => {
+    expect(filterView(VIEW, { countries: [], search: '', page1: true }).map((x) => x.query)).toEqual(['Rooster Bet', 'slots'])
   })
 })
 
 describe('sortView', () => {
   const rows = [
-    v('b', 'CA', 5, 4.0, 10, 100),
-    v('a', 'AU', 'NR', 2.0, 30, 300),
-    v('c', 'NZ', null, null, null, null),
-    v('d', 'AU', 1, 9.5, 0, 50),
+    v('b', 'CA', 4.0, 10, 100),
+    v('a', 'AU', 2.0, 30, 300),
+    v('c', 'NZ', 40, 0, 100),
+    v('d', 'AU', 9.5, 0, 50),
   ]
   const order = (key: Parameters<typeof nextSort>[1], dir: 'asc' | 'desc') => sortView(rows, { key, dir }).map((x) => x.query)
 
-  it('defaults to impressions, highest first', () => {
+  it('defaults to impressions, highest first, ties by search', () => {
     expect(DEFAULT_SORT).toEqual({ key: 'impressions', dir: 'desc' })
-    expect(order('impressions', 'desc')).toEqual(['a', 'b', 'd', 'c'])
+    expect(order('impressions', 'desc')).toEqual(['a', 'b', 'c', 'd'])
+    expect(order('impressions', 'asc')).toEqual(['d', 'b', 'c', 'a'])
   })
 
-  it('keeps rows without Google data last in either direction', () => {
-    expect(order('impressions', 'asc')).toEqual(['d', 'b', 'a', 'c'])
-    expect(order('position', 'desc')).toEqual(['d', 'b', 'a', 'c'])
+  it('sorts positions best first and back', () => {
+    expect(order('position', 'asc')).toEqual(['a', 'b', 'd', 'c'])
+    expect(order('position', 'desc')).toEqual(['c', 'd', 'b', 'a'])
   })
 
-  it('sorts Ahrefs best first with not-on-page-1 after every number', () => {
-    expect(order('ahrefs', 'asc')).toEqual(['d', 'b', 'a', 'c'])
-    expect(order('ahrefs', 'desc')).toEqual(['a', 'b', 'd', 'c'])
-  })
-
-  it('sorts text A to Z and back', () => {
+  it('sorts text A to Z and back, ties by impressions', () => {
     expect(order('query', 'asc')).toEqual(['a', 'b', 'c', 'd'])
     expect(order('country', 'desc')).toEqual(['c', 'b', 'a', 'd'])
   })
@@ -190,19 +192,16 @@ describe('nextSort', () => {
   it('starts counts highest first and positions and text from the top', () => {
     expect(nextSort(DEFAULT_SORT, 'clicks')).toEqual({ key: 'clicks', dir: 'desc' })
     expect(nextSort(DEFAULT_SORT, 'position')).toEqual({ key: 'position', dir: 'asc' })
-    expect(nextSort(DEFAULT_SORT, 'ahrefs')).toEqual({ key: 'ahrefs', dir: 'asc' })
     expect(nextSort(DEFAULT_SORT, 'query')).toEqual({ key: 'query', dir: 'asc' })
   })
 })
 
 describe('countryFilterLabel', () => {
-  const markets = ['AU', 'CA', 'IT', 'NZ']
   it('names the choice', () => {
-    expect(countryFilterLabel([], markets)).toBe('All countries')
-    expect(countryFilterLabel(['NZ', 'AU', 'IT', 'CA'], markets)).toBe('Our markets')
-    expect(countryFilterLabel(['AU'], markets)).toBe('AU')
-    expect(countryFilterLabel(['AU', 'GB', 'US'], markets)).toBe('AU, GB, US')
-    expect(countryFilterLabel(['AU', 'GB', 'US', 'IE'], markets)).toBe('4 countries')
+    expect(countryFilterLabel([])).toBe('All countries')
+    expect(countryFilterLabel(['GB'])).toBe('GB')
+    expect(countryFilterLabel(['GB', 'US', 'IE'])).toBe('GB, US, IE')
+    expect(countryFilterLabel(['GB', 'US', 'IE', 'DE'])).toBe('4 countries')
   })
 })
 
