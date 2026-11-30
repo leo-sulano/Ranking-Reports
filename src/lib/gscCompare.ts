@@ -37,7 +37,14 @@ export function compareCell(ahrefsPosition: string, google: GscRow | undefined):
   return { kind: agrees ? 'agree' : 'differ', google }
 }
 
-export type CompareSummary = { agree: number; differ: number; noGoogle: number; comparable: number; percent: number | null }
+const COMPACT = new Intl.NumberFormat('en', { notation: 'compact', maximumSignificantDigits: 2 })
+
+/** 300, 1.2K, 12K, 1.3M: short enough to sit beside Google's position in a matrix cell. */
+export function compactCount(n: number): string {
+  return n < 1000 ? String(n) : COMPACT.format(n)
+}
+
+export type CompareSummary ={ agree: number; differ: number; noGoogle: number; comparable: number; percent: number | null }
 
 export function summarizeCompare(cells: CompareCell[]): CompareSummary {
   let agree = 0

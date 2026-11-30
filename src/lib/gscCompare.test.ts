@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { AGREE_WITHIN, compareCell, gscIndex, gscKey, summarizeCompare, toSiteGsc } from './gscCompare'
+import { AGREE_WITHIN, compactCount, compareCell, gscIndex, gscKey, summarizeCompare, toSiteGsc } from './gscCompare'
 import type { GscRow } from '../../api/_lib/gsc.js'
 
 const r = (query: string, country: string, position: number, clicks = 0, impressions = 0): GscRow =>
@@ -54,6 +54,21 @@ describe('compareCell', () => {
   it('carries the Google row it compared against', () => {
     const row = g(4)
     expect(compareCell('3', row).google).toBe(row)
+  })
+})
+
+describe('compactCount', () => {
+  it('keeps numbers under a thousand as they are', () => {
+    expect(compactCount(0)).toBe('0')
+    expect(compactCount(300)).toBe('300')
+    expect(compactCount(999)).toBe('999')
+  })
+
+  it('shortens thousands and millions to one decimal at most', () => {
+    expect(compactCount(1000)).toBe('1K')
+    expect(compactCount(1234)).toBe('1.2K')
+    expect(compactCount(12_345)).toBe('12K')
+    expect(compactCount(1_250_000)).toBe('1.3M')
   })
 })
 

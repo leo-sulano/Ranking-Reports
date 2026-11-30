@@ -17,7 +17,7 @@ import { BrandTabs } from '../components/BrandTabs'
 import { RealKeywordsTab } from '../components/RealKeywordsTab'
 import { readGscParams, withView } from '../lib/gscView'
 import { gscToastFor, withoutGscParams } from '../lib/gscToast'
-import { AGREE_WITHIN, compareCell, gscKey, summarizeCompare, type CompareCell, type CompareSummary, type SiteGsc } from '../lib/gscCompare'
+import { AGREE_WITHIN, compactCount, compareCell, gscKey, summarizeCompare, type CompareCell, type CompareSummary, type SiteGsc } from '../lib/gscCompare'
 import { useGscCompare } from '../lib/useGscCompare'
 
 type EditCellFn = (snapshotId: string, matcher: EditCellMatcher, patch: EditCellPatch) => Promise<void>
@@ -1660,7 +1660,7 @@ function GoogleCompareBand({
     for (const { site } of sites) {
       if (site?.state === 'ready' && site.dataUpTo && (!upTo || site.dataUpTo > upTo)) upTo = site.dataUpTo
     }
-    parts = [`Google, last 7 days${upTo ? ` to ${formatDisplayDate(upTo)}` : ''}`]
+    parts = [`G = Google's average position (impressions), last 7 days${upTo ? ` to ${formatDisplayDate(upTo)}` : ''}`]
     if (summary.percent !== null) {
       parts.push(
         <span key="pct">
@@ -1723,14 +1723,17 @@ function GoogleLine({ site, cell }: { site: SiteGsc | undefined; cell: CompareCe
   const g = cell.google
   const agree = cell.kind === 'agree'
   const label = `Google, last 7 days: average position ${g.position.toFixed(1)}, ${g.clicks.toLocaleString()} clicks, ${g.impressions.toLocaleString()} impressions. ${agree ? 'Agrees with Ahrefs.' : 'Differs from Ahrefs.'}`
+  // The impressions say how many searches the average rests on; in a narrow (pinned) column
+  // they drop to their own line rather than spill into the next cell.
   return (
-    <div
-      className="text-[10px] leading-tight whitespace-nowrap"
-      style={{ color: agree ? 'var(--mx-ink-soft)' : 'var(--warn)', fontWeight: agree ? 400 : 700 }}
-      title={label}
-      aria-label={label}
-    >
-      G {g.position.toFixed(1)} {agree ? '✓' : '✗'}
+    <div className="text-[10px] leading-tight" title={label} aria-label={label}>
+      <span
+        className="whitespace-nowrap"
+        style={{ color: agree ? 'var(--mx-ink-soft)' : 'var(--warn)', fontWeight: agree ? 400 : 700 }}
+      >
+        G {g.position.toFixed(1)} {agree ? '✓' : '✗'}
+      </span>{' '}
+      <span className="whitespace-nowrap" style={{ color: 'var(--mx-muted)' }}>({compactCount(g.impressions)})</span>
     </div>
   )
 }
