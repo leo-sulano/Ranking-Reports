@@ -3,13 +3,15 @@ import { useOutletContext, useSearchParams } from 'react-router-dom'
 import type { Brand, RROutletContext, Snapshot } from '../types'
 import { fetchGscKeywords, startGscConnect, type GscKeywordsResult } from '../lib/gscApi'
 import {
-  DEFAULT_SORT, PAGE_STEP, countriesOf, defaultSite, filterView, nextSort, readGscParams, reportedBpDomains,
-  sortView, splitByTracked, type GscDays, type Sort, type SortKey, type ViewRow,
+  DEFAULT_MATRIX_SORT, DEFAULT_SORT, PAGE_STEP, buildMarketView, countriesOf, defaultSite, filterMatrix, filterView,
+  nextMatrixSort, nextSort, readGscParams, reportedBpDomains, sortMatrix, sortView,
+  type GscDays, type MatrixSort, type Sort, type SortKey, type ViewRow,
 } from '../lib/gscView'
 import { brandCountries } from '../lib/brands'
 import { nrLabelFor } from '../lib/nrLabel'
 import { formatDisplayDate } from '../lib/parser'
 import { CountryFilter, countryName } from './CountryFilter'
+import { GoogleMarketMatrix } from './GoogleMarketMatrix'
 
 const AVG_POSITION_TIP =
   "Google's average position over the period, weighted by how often the site was shown. It is not a single check like the Rankings tab."
@@ -28,7 +30,7 @@ export function RealKeywordsTab({
   onBack,
 }: {
   brand: Brand
-  /** The latest Ahrefs week for this brand: its keywords make up the "Tracked in Ahrefs" table. */
+  /** The latest Ahrefs week for this brand: its keywords are the matrix's "Tracked in Ahrefs" rows. */
   latest: Snapshot | null
   domainFilter?: string
   onBack: () => void
@@ -45,7 +47,9 @@ export function RealKeywordsTab({
   const [search, setSearch] = useState('')
   const [page1, setPage1] = useState(false)
   const [sort, setSort] = useState<Sort>(DEFAULT_SORT)
+  const [matrixSort, setMatrixSort] = useState<MatrixSort>(DEFAULT_MATRIX_SORT)
   const [shown, setShown] = useState(PAGE_STEP)
+  const [shownMatrix, setShownMatrix] = useState(PAGE_STEP)
   const [connectError, setConnectError] = useState<string | null>(null)
   const [connecting, setConnecting] = useState(false)
 
@@ -81,28 +85,33 @@ export function RealKeywordsTab({
     setPage1(false)
   }, [site])
   useEffect(() => setShown(PAGE_STEP), [countries, search, page1, sort, site, days])
+  useEffect(() => setShownMatrix(PAGE_STEP), [search, page1, matrixSort, site, days])
 
   const result = load.status === 'done' && load.result.ok ? load.result : null
   const allRows = result?.rows
-  // Searches on this site's Ahrefs list (with the Ahrefs position) on top, the rest below.
-  const split = useMemo(() => splitByTracked(allRows ?? [], latest?.records ?? [], site), [allRows, latest, site])
+  // Like the Rankings tab: a matrix of our markets (tracked keywords first, with the Ahrefs
+  // position), then the searches in every other country as a list.
   const markets = useMemo(() => brandCountries(brand), [brand])
-  const countryList = useMemo(() => {
-    // Google's countries by impressions, then any tracked-only ones (no Google rows) A to Z.
-    const list = countriesOf(allRows ?? [])
-    const extra = [...new Set(split.tracked.map((t) => t.country))].filter((c) => !list.includes(c)).sort()
-    return [...list, ...extra]
-  }, [allRows, split])
-  const trackedRows = useMemo(
-    () => sortView(filterView(split.tracked, { countries, search, page1 }), sort),
-    [split, countries, search, page1, sort],
+  const view = useMemo(
+    () => buildMarketView(allRows ?? [], latest?.records ?? [], site, markets),
+    [allRows, latest, site, markets],
   )
+  const matrixTracked = useMemo(() => sortMatrix(filterMatrix(view.tracked, { search, page1 }), matrixSort), [view, search, page1, matrixSort])
+  const matrixAlso = useMemo(() => sortMatrix(filterMatrix(view.alsoRanking, { search, page1 }), matrixSort), [view, search, page1, matrixSort])
+  const countryList = useMemo(() => countriesOf((allRows ?? []).filter((r) => !markets.includes(r.country))), [allRows, markets])
   const otherRows = useMemo(
-    () => sortView(filterView(split.others, { countries, search, page1 }), sort),
-    [split, countries, search, page1, sort],
+    () => sortView(filterView(view.otherCountries, { countries, search, page1 }), sort),
+    [view, countries, search, page1, sort],
   )
   const nrText = latest ? nrLabelFor(latest).text : 'Not on page 1'
   const onSort = (key: SortKey) => setSort((s) => nextSort(s, key))
+  const trackedNote = view.tracked.length > 0
+    ? null
+    : latest
+      ? `No Ahrefs keywords are tracked for ${site}.`
+      : snapshotsLoading
+        ? 'Loading the Ahrefs week…'
+        : 'No Ahrefs week is loaded for this brand yet.'
 
   async function connect() {
     setConnecting(true)
@@ -185,7 +194,6 @@ export function RealKeywordsTab({
     body = (
       <>
         <div className="flex flex-wrap items-center gap-2">
-          <CountryFilter options={countryList} selected={countries} markets={markets} onChange={setCountries} />
           <input
             type="search"
             aria-label="Search keywords"
@@ -199,38 +207,44 @@ export function RealKeywordsTab({
             Page 1 only
           </label>
           <span className="font-mono text-[11px] text-[var(--muted)] sm:ml-auto">
-            {trackedRows.length.toLocaleString()} tracked · {otherRows.length.toLocaleString()} also ranking
+            {(matrixTracked.length + matrixAlso.length).toLocaleString()} keywords in our markets · {otherRows.length.toLocaleString()} searches elsewhere
           </span>
         </div>
         {result?.truncated && (
           <p className="text-[12px] text-[var(--muted)]">Showing the top 25,000 searches by clicks</p>
         )}
 
-        <SectionTitle
-          title="Tracked in Ahrefs"
-          detail={latest ? `week of ${latest.displayDate} · ${trackedRows.length.toLocaleString()}` : null}
+        <SectionTitle title="Our markets" detail={markets.join(', ')} />
+        <p className="text-[11px] text-[var(--muted)]">
+          Each cell is Google's average position, with its impressions in brackets.
+          {latest && ` "A" is this site's Ahrefs position in the week of ${latest.displayDate}; NR means ${nrText.toLowerCase()}.`}
+        </p>
+        <GoogleMarketMatrix
+          markets={markets}
+          tracked={matrixTracked}
+          alsoRanking={matrixAlso.slice(0, shownMatrix)}
+          alsoTotal={matrixAlso.length}
+          sort={matrixSort}
+          onSort={(key) => setMatrixSort((s) => nextMatrixSort(s, key))}
+          weekLabel={latest?.displayDate ?? null}
+          nrText={nrText}
+          trackedNote={trackedNote}
         />
-        {split.tracked.length === 0 ? (
-          <p className="text-[12px] text-[var(--muted)]">
-            {latest
-              ? `No Ahrefs keywords are tracked for ${site}.`
-              : snapshotsLoading
-                ? 'Loading the Ahrefs week…'
-                : 'No Ahrefs week is loaded for this brand yet.'}
-          </p>
-        ) : (
-          <KeywordTable rows={trackedRows} withAhrefs nrText={nrText} sort={sort} onSort={onSort} />
+        {matrixAlso.length > shownMatrix && (
+          <ShowMore onClick={() => setShownMatrix((n) => n + PAGE_STEP)} />
         )}
 
-        <SectionTitle title="Also ranking on Google · not tracked" detail={otherRows.length.toLocaleString()} />
-        <KeywordTable rows={otherRows.slice(0, shown)} withAhrefs={false} nrText={nrText} sort={sort} onSort={onSort} />
-        {otherRows.length > shown && (
-          <button
-            onClick={() => setShown((n) => n + PAGE_STEP)}
-            className="self-start rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-[12px] font-semibold text-[var(--text-2)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
-          >
-            Show more
-          </button>
+        <SectionTitle title="Other countries · not tracked" detail={view.otherCountries.length > 0 ? otherRows.length.toLocaleString() : null} />
+        {view.otherCountries.length === 0 ? (
+          <p className="text-[12px] text-[var(--muted)]">Google shows no searches for this site outside our markets.</p>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              <CountryFilter options={countryList} selected={countries} markets={[]} onChange={setCountries} />
+            </div>
+            <KeywordTable rows={otherRows.slice(0, shown)} withAhrefs={false} nrText={nrText} sort={sort} onSort={onSort} />
+            {otherRows.length > shown && <ShowMore onClick={() => setShown((n) => n + PAGE_STEP)} />}
+          </>
         )}
       </>
     )
@@ -255,6 +269,17 @@ export function RealKeywordsTab({
       {header}
       {body}
     </div>
+  )
+}
+
+function ShowMore({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className="self-start rounded-lg border border-[var(--border)] bg-[var(--surface)] px-4 py-2 text-[12px] font-semibold text-[var(--text-2)] hover:border-[var(--border-strong)] hover:text-[var(--ink)]"
+    >
+      Show more
+    </button>
   )
 }
 

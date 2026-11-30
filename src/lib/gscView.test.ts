@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import {
   countriesOf, readGscParams, withView, defaultSite, reportedBpDomains, PAGE_STEP,
-  splitByTracked, filterView, sortView, nextSort, countryFilterLabel, DEFAULT_SORT, type ViewRow,
+  buildMarketView, filterMatrix, sortMatrix, nextMatrixSort, DEFAULT_MATRIX_SORT, type MatrixRow,
+  filterView, sortView, nextSort, countryFilterLabel, DEFAULT_SORT, type ViewRow,
 } from './gscView'
 import { BRAND_BY_SLUG } from './brands'
 import type { GscRow } from '../../api/_lib/gsc.js'
@@ -18,44 +19,110 @@ const ROWS = [
 
 const rec = (domain: string, keyword: string, country: string, position: string) => ({ domain, keyword, country, position })
 
-describe('splitByTracked', () => {
+describe('buildMarketView', () => {
+  const MARKETS = ['AU', 'CA', 'IT', 'NZ']
   const google = [
     r('rooster bet', 'AU', 1.2, 274, 689),
     r('rooster bet', 'CA', 2.5, 7, 300),
+    r('rooster bet', 'GB', 8.4, 1, 120),
     r('rooster casino', 'AU', 2.0, 27, 208),
+    r('rooster casino', 'IT', 3.0, 2, 50),
+    r('roosterbet bonus', 'DE', 14, 0, 60),
   ]
   const records = [
     rec('roosters.bet', 'Rooster Bet', 'AU', '1'),
     rec('roosters.bet', 'rooster bet', 'Canada', 'NR'),
     rec('roosters.bet', 'roosterbet casino', 'NZ', '4'),
     rec('roostersbet.com', 'rooster casino', 'AU', '2'),
+    rec('roosters.bet', 'rooster bet', 'DE', '3'),
   ]
+  const view = buildMarketView(google, records, 'roosters.bet', MARKETS)
+  const empty = { position: null, clicks: null, impressions: null, ahrefs: null }
 
-  it('puts searches on this site\'s Ahrefs list in that country on top, with the Ahrefs position', () => {
-    const { tracked } = splitByTracked(google, records, 'roosters.bet')
-    const au = tracked.find((t) => t.country === 'AU' && t.query === 'Rooster Bet')
-    expect(au).toEqual({ query: 'Rooster Bet', country: 'AU', ahrefs: 1, position: 1.2, clicks: 274, impressions: 689 })
-    expect(tracked.find((t) => t.country === 'CA')?.ahrefs).toBe('NR')
+  it('gives each keyword this site tracks one row, with Google and Ahrefs per market', () => {
+    expect(view.tracked.map((t) => t.query)).toEqual(['Rooster Bet', 'roosterbet casino'])
+    const row = view.tracked[0]
+    expect(row.tracked).toBe(true)
+    expect(row.cells.AU).toEqual({ position: 1.2, clicks: 274, impressions: 689, ahrefs: 1 })
+    expect(row.cells.CA).toEqual({ position: 2.5, clicks: 7, impressions: 300, ahrefs: 'NR' })
+    expect(row.cells.IT).toEqual(empty)
+    expect(row.impressions).toBe(989)
   })
 
-  it('keeps tracked keywords Google has no data for, with no Google figures', () => {
-    const { tracked } = splitByTracked(google, records, 'roosters.bet')
-    expect(tracked.find((t) => t.query === 'roosterbet casino')).toEqual(
-      { query: 'roosterbet casino', country: 'NZ', ahrefs: 4, position: null, clicks: null, impressions: null },
-    )
-    expect(tracked).toHaveLength(3)
+  it('keeps a tracked keyword Google has no data for, with no total', () => {
+    const row = view.tracked[1]
+    expect(row.cells.NZ).toEqual({ position: null, clicks: null, impressions: null, ahrefs: 4 })
+    expect(row.impressions).toBeNull()
   })
 
-  it('lists every other Google search below, without an Ahrefs position', () => {
-    const { others } = splitByTracked(google, records, 'roosters.bet')
-    // 'rooster casino' is tracked for another site only, so for this site it is not tracked.
-    expect(others).toEqual([{ query: 'rooster casino', country: 'AU', ahrefs: null, position: 2.0, clicks: 27, impressions: 208 }])
+  it('puts untracked searches in our markets under "also ranking", one row per search', () => {
+    // 'rooster casino' is tracked for another site only, so it is not tracked here.
+    expect(view.alsoRanking).toHaveLength(1)
+    expect(view.alsoRanking[0].query).toBe('rooster casino')
+    expect(view.alsoRanking[0].tracked).toBe(false)
+    expect(view.alsoRanking[0].cells.IT).toEqual({ position: 3.0, clicks: 2, impressions: 50, ahrefs: null })
+    expect(view.alsoRanking[0].impressions).toBe(258)
   })
 
-  it('leaves out records outside the brand\'s reported markets', () => {
-    // RoosterBet does not report DE, so a DE record is not "tracked" on this page.
-    const { tracked } = splitByTracked([], [rec('roosters.bet', 'rooster bet', 'DE', '3')], 'roosters.bet')
-    expect(tracked).toEqual([])
+  it('lists searches outside our markets separately, tracked keywords included', () => {
+    // DE is not a RoosterBet market, so the DE record is not tracked and its Google row goes here.
+    expect(view.otherCountries.map((o) => `${o.query}|${o.country}`).sort()).toEqual(['rooster bet|GB', 'roosterbet bonus|DE'])
+    expect(view.otherCountries.every((o) => o.ahrefs === null)).toBe(true)
+  })
+
+  it('has every market in every row', () => {
+    for (const row of [...view.tracked, ...view.alsoRanking]) expect(Object.keys(row.cells).sort()).toEqual(MARKETS)
+  })
+})
+
+const m = (query: string, impressions: number | null, positions: Record<string, number>): MatrixRow => ({
+  query,
+  tracked: false,
+  impressions,
+  cells: Object.fromEntries(['AU', 'IT'].map((c) => [c, {
+    position: positions[c] ?? null, clicks: null, impressions: positions[c] === undefined ? null : 1, ahrefs: null,
+  }])),
+})
+
+describe('sortMatrix', () => {
+  const rows = [m('c', null, {}), m('b', 258, { AU: 2.0, IT: 3.0 }), m('a', 989, { AU: 1.2 })]
+  const order = (key: string, dir: 'asc' | 'desc') => sortMatrix(rows, { key, dir }).map((x) => x.query)
+
+  it('defaults to total impressions, highest first, keywords with none last', () => {
+    expect(DEFAULT_MATRIX_SORT).toEqual({ key: 'impressions', dir: 'desc' })
+    expect(order('impressions', 'desc')).toEqual(['a', 'b', 'c'])
+    expect(order('impressions', 'asc')).toEqual(['b', 'a', 'c'])
+  })
+
+  it('sorts by one country\'s position, best first, empty cells last', () => {
+    expect(order('AU', 'asc')).toEqual(['a', 'b', 'c'])
+    expect(order('AU', 'desc')).toEqual(['b', 'a', 'c'])
+    expect(order('IT', 'asc')).toEqual(['b', 'a', 'c'])
+  })
+
+  it('sorts keywords A to Z and does not change its input', () => {
+    const copy = [...rows]
+    expect(order('query', 'asc')).toEqual(['a', 'b', 'c'])
+    expect(rows).toEqual(copy)
+  })
+})
+
+describe('nextMatrixSort', () => {
+  it('flips on the same column; totals start highest first, countries and keywords from the top', () => {
+    expect(nextMatrixSort(DEFAULT_MATRIX_SORT, 'impressions')).toEqual({ key: 'impressions', dir: 'asc' })
+    expect(nextMatrixSort(DEFAULT_MATRIX_SORT, 'AU')).toEqual({ key: 'AU', dir: 'asc' })
+    expect(nextMatrixSort(DEFAULT_MATRIX_SORT, 'query')).toEqual({ key: 'query', dir: 'asc' })
+    expect(nextMatrixSort({ key: 'query', dir: 'asc' }, 'impressions')).toEqual({ key: 'impressions', dir: 'desc' })
+  })
+})
+
+describe('filterMatrix', () => {
+  const rows = [m('rooster bet', 989, { AU: 1.2 }), m('roosterbet casino', null, {}), m('rooster casino', 258, { AU: 12, IT: 3.0 })]
+  it('searches keywords, trimmed and case-insensitive', () => {
+    expect(filterMatrix(rows, { search: ' CASINO ', page1: false }).map((x) => x.query)).toEqual(['roosterbet casino', 'rooster casino'])
+  })
+  it('page 1 only keeps keywords on page 1 in at least one market', () => {
+    expect(filterMatrix(rows, { search: '', page1: true }).map((x) => x.query)).toEqual(['rooster bet', 'rooster casino'])
   })
 })
 

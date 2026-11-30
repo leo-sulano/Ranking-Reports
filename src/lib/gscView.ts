@@ -1,6 +1,6 @@
 import { brandCountries, isReported, normalizeCountry, type Brand } from './brands'
 import type { GscRow } from '../../api/_lib/gsc.js'
-import { gscKey } from './gscCompare'
+import { normalizeKeyword } from '../../api/_lib/keywordDiscovery.js'
 import { parsePosition } from './parser'
 
 export type GscFilters = { countries: string[]; search: string; page1: boolean }
@@ -10,55 +10,114 @@ export type GscDays = 7 | 28 | 90
 /** How many rows the table adds each time "Show more" is pressed. */
 export const PAGE_STEP = 200
 
-/** One row of either table: a Google search, or a tracked keyword Google has no data for (Google figures null). */
+/** One row of the "Other countries" list: a Google search outside the brand's markets. */
 export type ViewRow = {
   query: string
   country: string
-  /** This site's latest Ahrefs position; null when the search is not tracked or has no position. */
+  /** Kept for the shared sort; always null in the other-countries list (nothing is tracked there). */
   ahrefs: number | 'NR' | null
   position: number | null
   clicks: number | null
   impressions: number | null
 }
 
+/** One market's cell in the matrix: Google's figures (null when Google has none) and this site's Ahrefs position. */
+export type MatrixCell = { position: number | null; clicks: number | null; impressions: number | null; ahrefs: number | 'NR' | null }
+
+/** One keyword across the brand's markets. `impressions` is the total over the markets, null when Google has none. */
+export type MatrixRow = { query: string; tracked: boolean; cells: Record<string, MatrixCell>; impressions: number | null }
+
 /**
- * Splits Google's searches for `site` into the ones on that site's Ahrefs list in that country
- * (with the Ahrefs position) and the rest. Tracked keywords Google has no data for stay in the
- * first list with empty Google figures. Records outside the brand's reported markets don't count.
+ * The Google tab's data, shaped like the Rankings tab: one matrix row per keyword across the
+ * brand's markets — the keywords on this site's Ahrefs list first (with the Ahrefs position per
+ * market, kept even when Google has no data), then the other searches in those markets — and a
+ * plain list of the searches in every other country. Keywords match after normalization; only
+ * this site's records in the brand's reported markets count as tracked.
  */
-export function splitByTracked(
+export function buildMarketView(
   rows: GscRow[],
   records: ReadonlyArray<{ domain: string; keyword: string; country: string; position: string }>,
   site: string,
-): { tracked: ViewRow[]; others: ViewRow[] } {
-  const google = new Map<string, GscRow>()
-  for (const row of rows) google.set(gscKey(row.query, row.country), row)
+  markets: string[],
+): { tracked: MatrixRow[]; alsoRanking: MatrixRow[]; otherCountries: ViewRow[] } {
+  const inMarket = new Set(markets)
+  const byKeyword = new Map<string, MatrixRow>()
+  const rowFor = (keyword: string, tracked: boolean): MatrixRow => {
+    const key = normalizeKeyword(keyword)
+    let row = byKeyword.get(key)
+    if (!row) {
+      const cells: Record<string, MatrixCell> = {}
+      for (const c of markets) cells[c] = { position: null, clicks: null, impressions: null, ahrefs: null }
+      row = { query: keyword, tracked, cells, impressions: null }
+      byKeyword.set(key, row)
+    }
+    return row
+  }
 
-  const tracked: ViewRow[] = []
-  const seen = new Set<string>()
+  // Tracked keywords first, so a row keeps the Ahrefs wording of the keyword.
   for (const rec of records) {
     if (rec.domain.toLowerCase() !== site.toLowerCase() || !isReported(rec.domain, rec.country)) continue
     const country = normalizeCountry(rec.country)
-    const key = gscKey(rec.keyword, country)
-    if (!country || seen.has(key)) continue
-    seen.add(key)
-    const g = google.get(key)
-    tracked.push({
-      query: rec.keyword,
-      country,
-      ahrefs: parsePosition(rec.position),
-      position: g?.position ?? null,
-      clicks: g?.clicks ?? null,
-      impressions: g?.impressions ?? null,
-    })
+    if (!inMarket.has(country)) continue
+    const cell = rowFor(rec.keyword, true).cells[country]
+    if (cell.ahrefs === null) cell.ahrefs = parsePosition(rec.position)
   }
 
-  const others: ViewRow[] = []
-  for (const row of rows) {
-    if (seen.has(gscKey(row.query, row.country))) continue
-    others.push({ query: row.query, country: row.country, ahrefs: null, position: row.position, clicks: row.clicks, impressions: row.impressions })
+  const otherCountries: ViewRow[] = []
+  for (const g of rows) {
+    if (!inMarket.has(g.country)) {
+      otherCountries.push({ query: g.query, country: g.country, ahrefs: null, position: g.position, clicks: g.clicks, impressions: g.impressions })
+      continue
+    }
+    const row = rowFor(g.query, false)
+    Object.assign(row.cells[g.country], { position: g.position, clicks: g.clicks, impressions: g.impressions })
+    row.impressions = (row.impressions ?? 0) + g.impressions
   }
-  return { tracked, others }
+
+  const all = [...byKeyword.values()]
+  return { tracked: all.filter((r) => r.tracked), alsoRanking: all.filter((r) => !r.tracked), otherCountries }
+}
+
+/** The matrix's sort: 'query', 'impressions' (total over the markets) or a market code (that market's Google position). */
+export type MatrixSort = { key: string; dir: 'asc' | 'desc' }
+export const DEFAULT_MATRIX_SORT: MatrixSort = { key: 'impressions', dir: 'desc' }
+
+function matrixValue(row: MatrixRow, key: string): string | number | null {
+  if (key === 'query') return row.query
+  if (key === 'impressions') return row.impressions
+  return row.cells[key]?.position ?? null
+}
+
+/** A sorted copy; empty values last in either direction, ties by total impressions then keyword. */
+export function sortMatrix(rows: MatrixRow[], sort: MatrixSort): MatrixRow[] {
+  const sign = sort.dir === 'asc' ? 1 : -1
+  return [...rows].sort((a, b) => {
+    const x = matrixValue(a, sort.key)
+    const y = matrixValue(b, sort.key)
+    if (x === null || y === null) {
+      if (x !== y) return x === null ? 1 : -1
+    } else {
+      const c = typeof x === 'string' ? x.localeCompare(y as string) : x - (y as number)
+      if (c !== 0) return sign * c
+    }
+    return (b.impressions ?? -1) - (a.impressions ?? -1) || a.query.localeCompare(b.query)
+  })
+}
+
+/** The same column flips; total impressions starts highest first, countries and keywords from the top. */
+export function nextMatrixSort(current: MatrixSort, key: string): MatrixSort {
+  if (current.key === key) return { key, dir: current.dir === 'asc' ? 'desc' : 'asc' }
+  return { key, dir: key === 'impressions' ? 'desc' : 'asc' }
+}
+
+/** Search on the keyword; "Page 1 only" keeps keywords on page 1 (Google) in at least one market. */
+export function filterMatrix(rows: MatrixRow[], f: { search: string; page1: boolean }): MatrixRow[] {
+  const q = f.search.trim().toLowerCase()
+  return rows.filter(
+    (r) =>
+      (!q || r.query.toLowerCase().includes(q)) &&
+      (!f.page1 || Object.values(r.cells).some((c) => c.position !== null && c.position <= 10)),
+  )
 }
 
 export function filterView(rows: ViewRow[], f: GscFilters): ViewRow[] {
