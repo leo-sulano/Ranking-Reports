@@ -3,19 +3,21 @@ import { useOutletContext, useSearchParams } from 'react-router-dom'
 import type { Brand, RROutletContext, Snapshot } from '../types'
 import { fetchGscKeywords, startGscConnect, type GscKeywordsResult } from '../lib/gscApi'
 import {
-  DEFAULT_MATRIX_SORT, DEFAULT_SORT, PAGE_STEP, buildMarketView, countriesOf, defaultSite, filterMatrix, filterView,
-  nextMatrixSort, nextSort, readGscParams, reportedBpDomains, sortMatrix, sortView,
-  type GscDays, type MatrixSort, type Sort, type SortKey, type ViewRow,
+  DEFAULT_MATRIX_SORT, DEFAULT_SORT, PAGE_STEP, buildMarketView, countriesOf, defaultSite, discoverySearchRows, filterMatrix,
+  filterView, nextMatrixSort, nextSort, readGscParams, reportedBpDomains, sortMatrix, sortView,
+  type GscDays, type MatrixSort, type SearchRow, type Sort, type SortKey, type ViewRow,
 } from '../lib/gscView'
 import { brandCountries } from '../lib/brands'
 import { nrLabelFor } from '../lib/nrLabel'
 import { formatDisplayDate } from '../lib/parser'
+import { useDiscovery } from '../lib/useDiscovery'
 import { CountryFilter, countryName } from './CountryFilter'
-import { GoogleMarketMatrix } from './GoogleMarketMatrix'
+import { GoogleMarketMatrix, type MatrixSource } from './GoogleMarketMatrix'
 import { siteColors } from '../lib/matrixStyle'
 
 const AVG_POSITION_TIP =
   "Google's average position over the period, weighted by how often the site was shown. It is not a single check like the Rankings tab."
+const AHREFS_POSITION_TIP = "Ahrefs' best position for this search in Site Explorer (monthly)."
 
 const FIELD =
   'rounded-lg border border-[var(--border)] bg-[var(--surface)] px-2.5 py-1.5 text-[12px] text-[var(--ink)] hover:border-[var(--border-strong)]'
@@ -89,17 +91,27 @@ export function RealKeywordsTab({
   useEffect(() => setShownMatrix(PAGE_STEP), [search, page1, matrixSort, site, days])
 
   const result = load.status === 'done' && load.result.ok ? load.result : null
-  const allRows = result?.rows
+  // Search Console doesn't have the brands' official sites (they belong to Rooster Partners).
+  // For any site it doesn't have, the tab shows Ahrefs instead: Site Explorer's keywords from the
+  // monthly pull, and the Rank Tracker's weekly positions, labelled "source: Ahrefs".
+  const source: MatrixSource = result?.property === null ? 'ahrefs' : 'google'
+  const discovery = useDiscovery(brand)
+  const ahrefsRows = useMemo(
+    () => (discovery.status === 'ready' ? discoverySearchRows(discovery.rows, site) : []),
+    [discovery, site],
+  )
+  const allRows: readonly SearchRow[] = source === 'ahrefs' ? ahrefsRows : (result?.rows ?? [])
+  const ahrefsAsOf = discovery.status === 'ready' && discovery.completedAt ? formatDisplayDate(discovery.completedAt.slice(0, 10)) : null
   // Like the Rankings tab: a matrix of our markets (tracked keywords first, with the Ahrefs
   // position), then the searches in every other country as a list.
   const markets = useMemo(() => brandCountries(brand), [brand])
   const view = useMemo(
-    () => buildMarketView(allRows ?? [], latest?.records ?? [], site, markets),
+    () => buildMarketView(allRows, latest?.records ?? [], site, markets),
     [allRows, latest, site, markets],
   )
   const matrixTracked = useMemo(() => sortMatrix(filterMatrix(view.tracked, { search, page1 }), matrixSort), [view, search, page1, matrixSort])
   const matrixAlso = useMemo(() => sortMatrix(filterMatrix(view.alsoRanking, { search, page1 }), matrixSort), [view, search, page1, matrixSort])
-  const countryList = useMemo(() => countriesOf((allRows ?? []).filter((r) => !markets.includes(r.country))), [allRows, markets])
+  const countryList = useMemo(() => countriesOf(allRows.filter((r) => !markets.includes(r.country))), [allRows, markets])
   const otherRows = useMemo(
     () => sortView(filterView(view.otherCountries, { countries, search, page1 }), sort),
     [view, countries, search, page1, sort],
@@ -130,17 +142,29 @@ export function RealKeywordsTab({
       <select aria-label="Site" className={FIELD} value={site} onChange={(e) => setView(e.target.value, days)}>
         {sites.map((d) => <option key={d} value={d}>{d}</option>)}
       </select>
-      <select
-        aria-label="Period"
-        className={FIELD}
-        value={days}
-        onChange={(e) => setView(site, Number(e.target.value) as GscDays)}
-      >
-        {[7, 28, 90].map((d) => <option key={d} value={d}>Last {d} days</option>)}
-      </select>
-      {result?.dataUpTo && (
-        <span className="font-mono text-[11px] text-[var(--muted)]">
-          Google data up to {formatDisplayDate(result.dataUpTo.slice(0, 10))}
+      {source === 'google' ? (
+        <>
+          <select
+            aria-label="Period"
+            className={FIELD}
+            value={days}
+            onChange={(e) => setView(site, Number(e.target.value) as GscDays)}
+          >
+            {[7, 28, 90].map((d) => <option key={d} value={d}>Last {d} days</option>)}
+          </select>
+          {result?.dataUpTo && (
+            <span className="font-mono text-[11px] text-[var(--muted)]">
+              Google data up to {formatDisplayDate(result.dataUpTo.slice(0, 10))}
+            </span>
+          )}
+        </>
+      ) : (
+        // Ahrefs data is monthly (Site Explorer) and weekly (Rank Tracker): no period to pick.
+        <span className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-[var(--muted)]">
+          <span className="rounded-[3px] px-1.5 py-[2px] font-sans text-[9px] font-bold uppercase tracking-[0.1em] text-white" style={{ background: 'var(--mx-totals-header-bg)' }}>
+            Source: Ahrefs
+          </span>
+          {[ahrefsAsOf && `Site Explorer as of ${ahrefsAsOf}`, latest && `Rank Tracker week of ${latest.displayDate}`].filter(Boolean).join(' · ')}
         </span>
       )}
     </div>
@@ -187,11 +211,17 @@ export function RealKeywordsTab({
         </button>,
       )
     }
-  } else if (load.result.property === null) {
-    body = note(`${site} isn't in the connected Search Console account`)
-  } else if ((!allRows || allRows.length === 0) && view.tracked.length === 0) {
+  } else if (source === 'ahrefs' && discovery.status === 'loading') {
+    body = <p className="text-[12px] text-[var(--muted)]">{site} isn't in Search Console. Loading its Ahrefs data…</p>
+  } else if (source === 'ahrefs' && discovery.status === 'error' && view.tracked.length === 0) {
+    body = note(`${site} isn't in Search Console, and its Ahrefs keywords couldn't be loaded. Reload the page to try again.`)
+  } else if (allRows.length === 0 && view.tracked.length === 0) {
     // With tracked keywords the matrix still shows them (with dashes), as the design asks.
-    body = note(`Google shows no searches for this site in the last ${days} days`)
+    body = note(
+      source === 'ahrefs'
+        ? `${site} isn't in Search Console, and Ahrefs has no keywords for it yet`
+        : `Google shows no searches for this site in the last ${days} days`,
+    )
   } else {
     body = (
       <>
@@ -218,10 +248,14 @@ export function RealKeywordsTab({
 
         <SectionTitle title="Our markets" detail={markets.join(', ')} />
         <p className="text-[11px] text-[var(--muted)]">
-          Each cell is Google's average position, with its impressions in brackets.
-          {latest && ` "A" is this site's Ahrefs position in the week of ${latest.displayDate}; NR means ${nrText.toLowerCase()}.`}
+          {source === 'google'
+            ? "Each cell is Google's average position, with its impressions in brackets."
+            : `Search Console doesn't have ${site}, so this shows Ahrefs: each cell is Ahrefs' position for the search in Site Explorer, with its monthly search volume in brackets.`}
+          {latest && ` "A" is this site's Ahrefs ${source === 'ahrefs' ? 'Rank Tracker ' : ''}position in the week of ${latest.displayDate}; NR means ${nrText.toLowerCase()}.`}
         </p>
         <GoogleMarketMatrix
+          source={source}
+          ahrefsAsOf={ahrefsAsOf}
           site={site}
           {...siteColors(brand, site)}
           periodLabel={
@@ -246,13 +280,15 @@ export function RealKeywordsTab({
 
         <SectionTitle title="Other countries · not tracked" detail={view.otherCountries.length > 0 ? otherRows.length.toLocaleString() : null} />
         {view.otherCountries.length === 0 ? (
-          <p className="text-[12px] text-[var(--muted)]">Google shows no searches for this site outside our markets.</p>
+          <p className="text-[12px] text-[var(--muted)]">
+            {source === 'ahrefs' ? 'Ahrefs shows no keywords for this site outside our markets.' : 'Google shows no searches for this site outside our markets.'}
+          </p>
         ) : (
           <>
             <div className="flex flex-wrap items-center gap-2">
               <CountryFilter options={countryList} selected={countries} onChange={setCountries} />
             </div>
-            <KeywordTable rows={otherRows.slice(0, shown)} sort={sort} onSort={onSort} />
+            <KeywordTable source={source} rows={otherRows.slice(0, shown)} sort={sort} onSort={onSort} />
             {otherRows.length > shown && <ShowMore onClick={() => setShown((n) => n + PAGE_STEP)} />}
           </>
         )}
@@ -302,25 +338,40 @@ function SectionTitle({ title, detail }: { title: string; detail: string | null 
   )
 }
 
-const COLUMNS: { key: SortKey; label: string; numeric: boolean; title?: string }[] = [
-  { key: 'query', label: 'Search', numeric: false },
-  { key: 'country', label: 'Country', numeric: false },
-  { key: 'position', label: 'Avg position', numeric: true, title: AVG_POSITION_TIP },
-  { key: 'clicks', label: 'Clicks', numeric: true },
-  { key: 'impressions', label: 'Impressions', numeric: true },
-]
+type Column = { key: SortKey; label: string; numeric: boolean; title?: string }
+
+const COLUMNS: Record<MatrixSource, Column[]> = {
+  google: [
+    { key: 'query', label: 'Search', numeric: false },
+    { key: 'country', label: 'Country', numeric: false },
+    { key: 'position', label: 'Avg position', numeric: true, title: AVG_POSITION_TIP },
+    { key: 'clicks', label: 'Clicks', numeric: true },
+    { key: 'impressions', label: 'Impressions', numeric: true },
+  ],
+  // Ahrefs has no clicks; its `impressions` slot holds the monthly search volume.
+  ahrefs: [
+    { key: 'query', label: 'Search', numeric: false },
+    { key: 'country', label: 'Country', numeric: false },
+    { key: 'position', label: 'Position', numeric: true, title: AHREFS_POSITION_TIP },
+    { key: 'impressions', label: 'Search volume', numeric: true, title: 'Monthly searches, from Ahrefs' },
+  ],
+}
 
 /** The "Other countries" list: one row per search and country, sortable by any column. */
 function KeywordTable({
+  source,
   rows,
   sort,
   onSort,
 }: {
+  source: MatrixSource
   rows: ViewRow[]
   sort: Sort
   onSort: (key: SortKey) => void
 }) {
-  const cols = COLUMNS
+  const cols = COLUMNS[source]
+  const dash = <span className="text-[var(--muted)]">–</span>
+  const count = (n: number | null) => (n === null ? dash : n.toLocaleString())
   // shrink-0: in the tab's scrolling flex column an overflow box may otherwise be squeezed to a
   // short, separately scrolling strip.
   return (
@@ -355,9 +406,11 @@ function KeywordTable({
             <tr key={`${r.query}|${r.country}`} className="border-b border-[var(--border)] last:border-b-0">
               <td className="px-2 py-2 sm:px-3 text-[var(--ink)]">{r.query}</td>
               <td className="px-2 py-2 sm:px-3 font-mono text-[var(--text-2)]" title={countryName(r.country)}>{r.country}</td>
-              <td className="px-2 py-2 sm:px-3 text-right font-mono text-[var(--ink)]">{r.position.toFixed(1)}</td>
-              <td className="px-2 py-2 sm:px-3 text-right font-mono text-[var(--text-2)]">{r.clicks.toLocaleString()}</td>
-              <td className="px-2 py-2 sm:px-3 text-right font-mono text-[var(--text-2)]">{r.impressions.toLocaleString()}</td>
+              <td className="px-2 py-2 sm:px-3 text-right font-mono text-[var(--ink)]">
+                {source === 'google' ? r.position.toFixed(1) : Math.round(r.position)}
+              </td>
+              {source === 'google' && <td className="px-2 py-2 sm:px-3 text-right font-mono text-[var(--text-2)]">{count(r.clicks)}</td>}
+              <td className="px-2 py-2 sm:px-3 text-right font-mono text-[var(--text-2)]">{count(r.impressions)}</td>
             </tr>
           ))}
           {rows.length === 0 && (

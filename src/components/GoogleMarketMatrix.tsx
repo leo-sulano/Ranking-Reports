@@ -7,14 +7,23 @@ import { countryName } from './CountryFilter'
 const TOTALS_HEADER_BG = 'var(--mx-totals-header-bg)'
 const TOTALS_CELL_BG = 'var(--mx-totals-cell-bg)'
 
+/** Where the figures come from: Search Console, or Ahrefs for a site Search Console doesn't have. */
+export type MatrixSource = 'google' | 'ahrefs'
+
 /**
  * The Google tab's "Our markets" matrix, drawn like the Rankings tab's matrix (SnapshotMatrix in
  * BPSites.tsx): a blue date band, the site's coloured header over a column per market, a pinned
  * keyword column, tracked keywords in bold, then an "Also ranking" band. Each cell is Google's
  * average position with its impressions and, for tracked keywords, this site's Ahrefs position
  * underneath ("A 1", "A NR"). Clicking a header sorts both sections.
+ *
+ * With `source="ahrefs"` (a site Search Console doesn't have, such as a brand's official site)
+ * the same matrix shows Site Explorer's position with the monthly search volume in brackets, the
+ * "A" line is the Rank Tracker's weekly position, and the band says "Source: Ahrefs".
  */
 export function GoogleMarketMatrix({
+  source = 'google',
+  ahrefsAsOf = null,
   site,
   isMain,
   headerBg,
@@ -31,6 +40,9 @@ export function GoogleMarketMatrix({
   nrText,
   trackedNote,
 }: {
+  source?: MatrixSource
+  /** When Site Explorer's monthly pull finished, e.g. "Nov 26, 2026" (Ahrefs source only). */
+  ahrefsAsOf?: string | null
   site: string
   isMain: boolean
   /** The site's colours, the same as in the Rankings matrix (siteColors). */
@@ -76,13 +88,22 @@ export function GoogleMarketMatrix({
     borderBottom: border,
   })
 
+  const ahrefs = source === 'ahrefs'
+  // Google's positions are averages (1.2); Site Explorer's are single positions (3).
+  const pos = (p: number) => (ahrefs ? String(Math.round(p)) : p.toFixed(1))
+
   const cellTip = (c: MatrixCell, country: string) => {
-    const google = c.position === null
-      ? `${countryName(country)}: Google has no data for this search.`
-      : `${countryName(country)}: Google's average position ${c.position.toFixed(1)}, ${(c.clicks ?? 0).toLocaleString()} clicks, ${(c.impressions ?? 0).toLocaleString()} impressions.`
-    if (c.ahrefs === null) return google
-    const ahrefs = c.ahrefs === 'NR' ? nrText.toLowerCase() : String(c.ahrefs)
-    return `${google} Ahrefs${weekLabel ? ` (week of ${weekLabel})` : ''}: ${ahrefs}.`
+    const where = countryName(country)
+    const main = ahrefs
+      ? (c.position === null
+        ? `${where}: Ahrefs' Site Explorer has no position for this search.`
+        : `${where}: Ahrefs position ${pos(c.position)} in Site Explorer${c.impressions === null ? '' : `, ${c.impressions.toLocaleString()} monthly searches`}.`)
+      : (c.position === null
+        ? `${where}: Google has no data for this search.`
+        : `${where}: Google's average position ${c.position.toFixed(1)}, ${(c.clicks ?? 0).toLocaleString()} clicks, ${(c.impressions ?? 0).toLocaleString()} impressions.`)
+    if (c.ahrefs === null) return main
+    const tracker = c.ahrefs === 'NR' ? nrText.toLowerCase() : String(c.ahrefs)
+    return `${main} Ahrefs${ahrefs ? ' Rank Tracker' : ''}${weekLabel ? ` (week of ${weekLabel})` : ''}: ${tracker}.`
   }
 
   const row = (r: MatrixRow) => (
@@ -101,8 +122,11 @@ export function GoogleMarketMatrix({
               ? <span className="text-[var(--mx-dash)] text-[11px]">–</span>
               : (
                 <span className="text-[11px]">
-                  {cell.position.toFixed(1)}{' '}
-                  <span className="text-[10px]" style={{ color: 'var(--mx-muted)' }}>({compactCount(cell.impressions ?? 0)})</span>
+                  {pos(cell.position)}
+                  {/* No brackets when the figure is unknown (an Ahrefs keyword without a volume). */}
+                  {cell.impressions !== null && (
+                    <>{' '}<span className="text-[10px]" style={{ color: 'var(--mx-muted)' }}>({compactCount(cell.impressions)})</span></>
+                  )}
                 </span>
               )}
             {cell.ahrefs !== null && <div className="text-[10px] leading-tight" style={{ color: 'var(--mx-muted)' }}>A {cell.ahrefs}</div>}
@@ -139,16 +163,16 @@ export function GoogleMarketMatrix({
     <div className="bg-[var(--mx-bg)] rounded-[6px] text-[var(--mx-ink)] shrink-0 w-full" style={{ border, overflow: 'clip' }}>
       {/* Date band, as on the Rankings tab */}
       <div className="px-4 py-2 text-[13px] font-bold flex flex-wrap items-center gap-2" style={{ background: DATE_BAND_BG, color: DATE_BAND_FG }}>
-        <span>{periodLabel ?? 'Google Search Console'}</span>
+        <span>{ahrefs ? `Site Explorer${ahrefsAsOf ? ` · ${ahrefsAsOf}` : ''}` : (periodLabel ?? 'Google Search Console')}</span>
         <span
           className="text-[9px] font-bold uppercase tracking-[0.1em] px-1.5 py-[2px] rounded-[3px]"
           style={{ background: TOTALS_HEADER_BG, color: 'white' }}
         >
-          Google · last {days} days
+          {ahrefs ? 'Source: Ahrefs' : `Google · last ${days} days`}
         </span>
         {weekLabel && (
           <span className="ml-auto text-[10px] font-bold px-2 py-0.5 rounded-[3px] whitespace-nowrap" style={{ background: 'rgba(255,255,255,0.22)' }}>
-            A = Ahrefs, week of {weekLabel}
+            A = {ahrefs ? 'Rank Tracker' : 'Ahrefs'}, week of {weekLabel}
           </span>
         )}
       </div>
@@ -175,11 +199,11 @@ export function GoogleMarketMatrix({
               <th
                 rowSpan={2}
                 aria-sort={ariaSort('impressions')}
-                title="Total impressions over our markets"
+                title={ahrefs ? 'Total monthly search volume over our markets' : 'Total impressions over our markets'}
                 className="px-3 py-2 text-center text-[11px] whitespace-nowrap"
                 style={{ background: TOTALS_HEADER_BG, color: 'white', borderBottom: border }}
               >
-                {sortButton('impressions', 'Impressions')}
+                {sortButton('impressions', ahrefs ? 'Search volume' : 'Impressions')}
               </th>
             </tr>
             <tr>
@@ -187,7 +211,7 @@ export function GoogleMarketMatrix({
                 <th
                   key={c}
                   aria-sort={ariaSort(c)}
-                  title={`${countryName(c)}: Google's average position (impressions)`}
+                  title={ahrefs ? `${countryName(c)}: Ahrefs position (monthly search volume)` : `${countryName(c)}: Google's average position (impressions)`}
                   className="px-2 py-1.5 text-center text-[11px] min-w-[90px]"
                   style={{
                     background: headerBg,
@@ -204,7 +228,7 @@ export function GoogleMarketMatrix({
           </thead>
           <tbody>
             {trackedNote ? note(trackedNote) : tracked.length === 0 ? note('No tracked keyword matches the filters.') : tracked.map(row)}
-            {band(`Also ranking on Google · not tracked · ${alsoTotal.toLocaleString()}`)}
+            {band(`Also ranking ${ahrefs ? 'in Ahrefs' : 'on Google'} · not tracked · ${alsoTotal.toLocaleString()}`)}
             {alsoTotal === 0 ? note('Nothing to show.') : alsoRanking.map(row)}
           </tbody>
         </table>
