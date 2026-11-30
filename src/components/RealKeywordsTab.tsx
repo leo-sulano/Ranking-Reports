@@ -12,6 +12,7 @@ import { nrLabelFor } from '../lib/nrLabel'
 import { formatDisplayDate } from '../lib/parser'
 import { CountryFilter, countryName } from './CountryFilter'
 import { GoogleMarketMatrix } from './GoogleMarketMatrix'
+import { siteColors } from '../lib/matrixStyle'
 
 const AVG_POSITION_TIP =
   "Google's average position over the period, weighted by how often the site was shown. It is not a single check like the Rankings tab."
@@ -221,6 +222,14 @@ export function RealKeywordsTab({
           {latest && ` "A" is this site's Ahrefs position in the week of ${latest.displayDate}; NR means ${nrText.toLowerCase()}.`}
         </p>
         <GoogleMarketMatrix
+          site={site}
+          {...siteColors(brand, site)}
+          periodLabel={
+            result?.startDate && result?.dataUpTo
+              ? `${formatDisplayDate(result.startDate.slice(0, 10))} – ${formatDisplayDate(result.dataUpTo.slice(0, 10))}`
+              : null
+          }
+          days={days}
           markets={markets}
           tracked={matrixTracked}
           alsoRanking={matrixAlso.slice(0, shownMatrix)}
