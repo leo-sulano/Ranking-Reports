@@ -1691,11 +1691,12 @@ function GoogleCompareBand({
       className="px-4 py-1.5 text-[11px] flex flex-wrap gap-x-2 gap-y-0.5"
       style={{ background: 'var(--mx-subhead-bg)', color: 'var(--mx-ink-soft)', borderBottom: borderStyle }}
     >
+      {/* Each dot stays with the part it introduces, so a wrapped line never starts or ends on a lone dot. */}
       {parts.map((p, i) => (
-        <Fragment key={i}>
-          {i > 0 && <span aria-hidden="true">·</span>}
+        <span key={i}>
+          {i > 0 && <span aria-hidden="true" className="mr-2">·</span>}
           {p}
-        </Fragment>
+        </span>
       ))}
     </div>
   )

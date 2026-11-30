@@ -16,7 +16,13 @@ export function useGscCompare(domains: string[], enabled: boolean): Record<strin
   const asked = useRef(new Set<string>())
   const ctrl = useRef<AbortController | null>(null)
 
-  useEffect(() => () => ctrl.current?.abort(), [])
+  // On unmount, cancel and forget what was asked: a remount (StrictMode does one in development)
+  // must ask again, or the sites would stay "loading" for good.
+  useEffect(() => () => {
+    ctrl.current?.abort()
+    ctrl.current = null
+    asked.current = new Set()
+  }, [])
 
   const key = domains.join(',')
   useEffect(() => {
