@@ -19,29 +19,14 @@ import { readGscParams, withView } from '../lib/gscView'
 import { gscToastFor, withoutGscParams } from '../lib/gscToast'
 import { AGREE_WITHIN, compactCount, compareCell, gscKey, summarizeCompare, type CompareCell, type CompareSummary, type SiteGsc } from '../lib/gscCompare'
 import { useGscCompare } from '../lib/useGscCompare'
+import {
+  BP_PALETTE, DATE_BAND_BG, DATE_BAND_FG, HEADER_FG, MAIN_CELL_BG, MAIN_HEADER_BG, STICKY_KW_BG, TABLE_BORDER,
+} from '../lib/matrixStyle'
 
 type EditCellFn = (snapshotId: string, matcher: EditCellMatcher, patch: EditCellPatch) => Promise<void>
 
-// ─── Color palette (Google Sheets standard "light *3*" tier for cells) ───────
-//
-// Cell colors are the Sheets "light * 3" tier the user specified; headers use
-// the matching "light * 1" tier so the same hue reads bolder on the header.
+// The matrix colours live in lib/matrixStyle.ts, shared with the Google tab's markets matrix.
 
-const MAIN_HEADER_BG = 'var(--mx-col-purple-h)'   // light purple 2 (softer)
-const MAIN_CELL_BG   = 'var(--mx-col-purple-c)'   // light purple 3 — country position cells
-
-const BP_PALETTE: Array<{ headerBg: string; cellBg: string }> = [
-  { headerBg: 'var(--mx-col-grey-h)', cellBg: 'var(--mx-col-grey-c)' }, // BP #1 — light grey 2 / 3
-  { headerBg: 'var(--mx-col-yellow-h)', cellBg: 'var(--mx-col-yellow-c)' }, // BP #2 — light yellow 2 / 3
-  { headerBg: 'var(--mx-col-green-h)', cellBg: 'var(--mx-col-green-c)' }, // BP #3 — light green 2 / 3
-  { headerBg: 'var(--mx-col-magenta-h)', cellBg: 'var(--mx-col-magenta-c)' }, // BP #4 — light magenta 2 / 3
-]
-
-const DATE_BAND_BG  = 'var(--band-date)'
-const DATE_BAND_FG  = '#FFFFFF'
-const HEADER_FG     = 'var(--mx-ink)'   // black reads better on the softer pastel headers
-const TABLE_BORDER  = 'var(--mx-border)'
-const STICKY_KW_BG  = 'var(--mx-bg)'
 // Fixed column width for pinned domain groups — sticky offsets must be
 // deterministic, so pinned country columns are locked to the same 90px
 // the country sub-headers already use as their min-width.
