@@ -242,7 +242,7 @@ export function RealKeywordsTab({
             <div className="flex flex-wrap items-center gap-2">
               <CountryFilter options={countryList} selected={countries} markets={[]} onChange={setCountries} />
             </div>
-            <KeywordTable rows={otherRows.slice(0, shown)} withAhrefs={false} nrText={nrText} sort={sort} onSort={onSort} />
+            <KeywordTable rows={otherRows.slice(0, shown)} sort={sort} onSort={onSort} />
             {otherRows.length > shown && <ShowMore onClick={() => setShown((n) => n + PAGE_STEP)} />}
           </>
         )}
@@ -292,30 +292,25 @@ function SectionTitle({ title, detail }: { title: string; detail: string | null 
   )
 }
 
-const COLUMNS: { key: SortKey; label: string; numeric: boolean; ahrefsOnly?: boolean; title?: string }[] = [
+const COLUMNS: { key: SortKey; label: string; numeric: boolean; title?: string }[] = [
   { key: 'query', label: 'Search', numeric: false },
   { key: 'country', label: 'Country', numeric: false },
-  { key: 'ahrefs', label: 'Ahrefs', numeric: true, ahrefsOnly: true, title: "This site's position in the latest Ahrefs week" },
   { key: 'position', label: 'Avg position', numeric: true, title: AVG_POSITION_TIP },
   { key: 'clicks', label: 'Clicks', numeric: true },
   { key: 'impressions', label: 'Impressions', numeric: true },
 ]
 
-/** One of the two tables. Clicking a header sorts both (the sort is shared). */
+/** The "Other countries" list: one row per search and country, sortable by any column. */
 function KeywordTable({
   rows,
-  withAhrefs,
-  nrText,
   sort,
   onSort,
 }: {
   rows: ViewRow[]
-  withAhrefs: boolean
-  nrText: string
   sort: Sort
   onSort: (key: SortKey) => void
 }) {
-  const cols = COLUMNS.filter((c) => withAhrefs || !c.ahrefsOnly)
+  const cols = COLUMNS
   const dash = <span className="text-[var(--muted)]">–</span>
   // shrink-0: in the tab's scrolling flex column an overflow box may otherwise be squeezed to a
   // short, separately scrolling strip.
@@ -351,11 +346,6 @@ function KeywordTable({
             <tr key={`${r.query}|${r.country}`} className="border-b border-[var(--border)] last:border-b-0">
               <td className="px-2 py-2 sm:px-3 text-[var(--ink)]">{r.query}</td>
               <td className="px-2 py-2 sm:px-3 font-mono text-[var(--text-2)]" title={countryName(r.country)}>{r.country}</td>
-              {withAhrefs && (
-                <td className="px-2 py-2 sm:px-3 text-right font-mono text-[var(--ink)] whitespace-nowrap">
-                  {r.ahrefs === null ? dash : r.ahrefs === 'NR' ? <span className="font-sans text-[11px] text-[var(--text-2)]">{nrText}</span> : r.ahrefs}
-                </td>
-              )}
               <td className="px-2 py-2 sm:px-3 text-right font-mono text-[var(--ink)]">{r.position === null ? dash : r.position.toFixed(1)}</td>
               <td className="px-2 py-2 sm:px-3 text-right font-mono text-[var(--text-2)]">{r.clicks === null ? dash : r.clicks.toLocaleString()}</td>
               <td className="px-2 py-2 sm:px-3 text-right font-mono text-[var(--text-2)]">{r.impressions === null ? dash : r.impressions.toLocaleString()}</td>
