@@ -165,3 +165,98 @@ describe('api/gsc-feed auth and keywords mode', () => {
     expect(all).not.toContain(U)
   })
 })
+
+describe('api/gsc-feed coverage mode', () => {
+  const cov = (coverage: string, headers?: Record<string, string>) => get({ coverage }, headers)
+  const sitesCalls = () => fetchMock.mock.calls.filter((c) => String(c[0]).endsWith('/webmasters/v3/sites')).length
+
+  it('coverage answers properties per domain in request order (root property, or the domain property wins)', async () => {
+    sites = [
+      { siteUrl: 'sc-domain:x.com', permissionLevel: 'siteOwner' }, { siteUrl: 'https://x.com/', permissionLevel: 'siteOwner' },
+      { siteUrl: 'https://y.com/', permissionLevel: 'siteOwner' }, { siteUrl: 'https://www.y.com/', permissionLevel: 'siteOwner' },
+      { siteUrl: 'https://y.com/au/', permissionLevel: 'siteOwner' },
+    ]
+    const res = await cov('www.x.com,y.com')
+    expect(res.statusCode).toBe(200)
+    expect(res.headers['Cache-Control']).toBe('no-store')
+    expect(res.body).toEqual({ ok: true, coverage: [
+      { domain: 'www.x.com', properties: ['sc-domain:x.com'] },
+      { domain: 'y.com', properties: ['https://y.com/', 'https://www.y.com/'] },
+    ] })
+  })
+
+  it('a domain with no property gets properties: []', async () => {
+    const res = await cov('roostersbet.com,nothere.com')
+    expect(res.body).toEqual({ ok: true, coverage: [
+      { domain: 'roostersbet.com', properties: ['sc-domain:roostersbet.com'] }, { domain: 'nothere.com', properties: [] },
+    ] })
+  })
+
+  it('duplicates and case are normalised', async () => {
+    const res = await cov(' RoostersBet.com, ,trybetcasino.io,roostersbet.com,')
+    expect(res.body.coverage.map((c: { domain: string }) => c.domain)).toEqual(['roostersbet.com', 'trybetcasino.io'])
+  })
+
+  it('0 hosts, 101 hosts, and one invalid host are 400 with no Google call', async () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => `h${i}.com`).join(',')
+    for (const c of ['', ' , ', many(101), 'roostersbet.com,a.com/x', 'localhost']) {
+      const res = await cov(c)
+      expect(res.statusCode).toBe(400)
+      expect(res.body).toEqual({ ok: false, error: 'coverage takes 1 to 100 valid host names' })
+    }
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('100 hosts is accepted', async () => {
+    const res = await cov(Array.from({ length: 100 }, (_, i) => `h${i}.com`).join(','))
+    expect(res.statusCode).toBe(200)
+    expect(res.body.coverage).toHaveLength(100)
+  })
+
+  it('coverage wins when domain is also given', async () => {
+    const res = await get({ coverage: 'roostersbet.com', domain: 'a.com/x', days: '30' })
+    expect(res.statusCode).toBe(200)
+    expect(res.body.coverage).toHaveLength(1)
+  })
+
+  it('uses the cached site list (second call makes no sites.list call)', async () => {
+    await cov('roostersbet.com')
+    expect(sitesCalls()).toBe(1)
+    await cov('trybetcasino.io')
+    expect(sitesCalls()).toBe(1)
+  })
+
+  it('409 not_connected / reconnect', async () => {
+    fake.connection = null
+    let res = await cov('roostersbet.com')
+    expect([res.statusCode, res.body]).toEqual([409, { ok: false, code: 'not_connected' }])
+    setConnection('broken')
+    res = await cov('roostersbet.com')
+    expect([res.statusCode, res.body]).toEqual([409, { ok: false, code: 'reconnect' }])
+  })
+
+  it('invalid_grant marks broken and answers 409 reconnect', async () => {
+    tokenResponse = () => json({ error: 'invalid_grant' }, 400)
+    const res = await cov('roostersbet.com')
+    expect([res.statusCode, res.body]).toEqual([409, { ok: false, code: 'reconnect' }])
+    expect(fake.connection?.status).toBe('broken')
+  })
+
+  it('502 when Google sites.list fails twice', async () => {
+    fetchMock.mockImplementation(async (url: unknown, init?: RequestInit) =>
+      (String(url).endsWith('/webmasters/v3/sites') ? json({}, 503) : google(url, init)))
+    const res = await cov('roostersbet.com')
+    expect([res.statusCode, res.body.error]).toEqual([502, 'Google Search Console did not answer. Try again in a minute.'])
+    expect(sitesCalls()).toBe(2)
+  })
+
+  it("log line is '[gsc-feed] uksites coverage 2 sites'; no secret in body or log", async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const res = await cov('roostersbet.com,trybetcasino.io', bearer(U))
+    expect(log.mock.calls.filter((c) => String(c[0]) === '[gsc-feed] uksites coverage 2 sites')).toHaveLength(1)
+    const all = JSON.stringify([log.mock.calls, err.mock.calls, res.body])
+    expect(all).not.toContain(T)
+    expect(all).not.toContain(U)
+  })
+})

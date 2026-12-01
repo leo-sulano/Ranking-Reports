@@ -58,6 +58,7 @@ connection for everyone else, but it cannot use it until the keys match.
 | `GOOGLE_OAUTH_CLIENT_SECRET` | The OAuth client's secret |
 | `GSC_STATE_SECRET` | Any random string of 32 characters or more; signs the sign-in link |
 | `GSC_TOKEN_KEY` | Base64 of exactly 32 random bytes; encrypts the stored refresh token |
+| `GSC_FEED_SECRETS` | Optional, only for the TryBet / UK-Sites feed: comma list of `name:secret`, one per caller (`trybet`, `uksites`), each secret at least 32 characters. See "Feed for TryBet and UK-Sites" |
 
 Generate `GSC_TOKEN_KEY` (and, if you like, `GSC_STATE_SECRET`):
 
@@ -109,6 +110,46 @@ Open a brand's page and choose **Real keywords (Google)**.
 | `POST /api/gsc-disconnect` | admin | Revokes the token at Google (best effort), deletes the stored row and the cache |
 | `GET /api/gsc-status` | approved users | Connected or not and ok or broken; admins also get who/when and the coverage list |
 | `GET /api/gsc-keywords?domain=&days=7\|28\|90` | approved users | One Search Console page for the domain, cached 6 hours |
+| `GET /api/gsc-feed?domain=&days=` or `?coverage=` | TryBet and UK-Sites servers, bearer secret | Same answer as `gsc-keywords`, or which properties match each host. See "Feed for TryBet and UK-Sites" |
+
+## Feed for TryBet and UK-Sites
+
+`GET /api/gsc-feed` lets the TryBet and UK-Sites servers read the same Search
+Console connection. It takes no user session: each caller sends its own secret
+as `Authorization: Bearer $SECRET`. The connection is still managed on RR's
+Users page.
+
+Two modes (if both `coverage` and `domain` are sent, `coverage` wins):
+
+```
+# Keywords: same payload as /api/gsc-keywords
+curl -H "Authorization: Bearer $SECRET" "https://<RR domain>/api/gsc-feed?domain=example.com&days=28"
+
+# Coverage: 1 to 100 hosts, answered in request order
+curl -H "Authorization: Bearer $SECRET" "https://<RR domain>/api/gsc-feed?coverage=example.com,example.net"
+# {"ok":true,"coverage":[{"domain":"example.com","properties":["sc-domain:example.com"]},{"domain":"example.net","properties":[]}]}
+```
+
+| Status | Body | Meaning |
+|---|---|---|
+| 500 | `GSC_FEED_SECRETS is not set or malformed. See docs/integrations/gsc.md.` | The variable is missing, or an entry has no `:` or a secret under 32 characters. The feed fails closed |
+| 401 | `Unauthorized` | No bearer, or no configured secret matches |
+| 400 | `Invalid domain`, `days must be 7, 28 or 90`, or `coverage takes 1 to 100 valid host names` | Bad query |
+| 409 | `code: not_connected` | No Google account is connected yet (connect it on the Users page) |
+| 409 | `code: reconnect` | Google no longer accepts the stored token (reconnect on the Users page) |
+| 502 / 500 | operator wording | Same as "What the messages mean" |
+
+Notes:
+
+- One secret per caller, so either can be revoked alone: remove its entry from
+  `GSC_FEED_SECRETS` and redeploy. Generate each with
+  `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`.
+- Any hostname the connected account has is allowed. The apps limit what their
+  users see by resolving site ids themselves and only then asking for a domain.
+- Keywords share the 6 hour `gsc_cache` with `gsc-keywords`; coverage uses the
+  1 hour cached site list.
+- Secrets never appear in a response or a log line; the log line is
+  `[gsc-feed] <caller> keywords <domain>` or `[gsc-feed] <caller> coverage <n> sites`.
 
 ## When it says reconnect
 

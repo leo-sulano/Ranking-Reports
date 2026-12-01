@@ -70,7 +70,8 @@ This is a React + TypeScript + Tailwind v4 SPA (Vite) for tracking SEO keyword r
 | `src/components/GscConnectionPanel.tsx` | Admin-only Google connection panel on the Users page: Connect / Reconnect / Disconnect and the "N of M BP sites found" coverage list. |
 | `src/components/RealKeywordsTab.tsx` | The "Real keywords (Google)" tab body; helpers in `src/lib/gscView.ts`, client in `src/lib/gscApi.ts`, callback toast in `src/lib/gscToast.ts`. |
 | `api/_lib/gsc.ts` | Search Console logic: OAuth state, token encryption, property matching, query rows. Google calls only via an injected `fetch`. |
-| `api/gsc-*.ts` | `gsc-connect`, `gsc-callback`, `gsc-disconnect`, `gsc-status`, `gsc-keywords`. All but the callback need the caller's Supabase session; connect, disconnect and status details are admin-only. |
+| `api/gsc-*.ts` | `gsc-connect`, `gsc-callback`, `gsc-disconnect`, `gsc-status`, `gsc-keywords`, `gsc-feed`. All but the callback need the caller's Supabase session; connect, disconnect and status details are admin-only. `gsc-feed` is the exception: it authenticates by a bearer secret from `GSC_FEED_SECRETS`, not a session. |
+| `api/gsc-feed.ts` | Bearer feed for TryBet and UK-Sites (one secret per caller, `GSC_FEED_SECRETS`). Two modes: `?domain=&days=` (keywords, same payload and 6 h cache as `gsc-keywords`) and `?coverage=<host>,...` (which Search Console properties match each host). Auth in `api/_lib/feedAuth.ts`, shared keyword loader in `api/_lib/gscKeywords.ts`. |
 | `src/lib/nrLabel.ts` | What a not-ranking cell says: "Not on page 1" for Ahrefs-era BP weeks (from 2026-11-03; Ahrefs saves only Google's first page), "Not in top 100" for older BP weeks and LP Sites. |
 
 ### Brands
