@@ -52,13 +52,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(500).json({ ok: false, error: 'GSC_FEED_SECRETS is not set or malformed. See docs/integrations/gsc.md.' })
   }
   const caller = matchFeedCaller(callers, req.headers?.authorization)
-  if (!caller) return res.status(401).json({ ok: false, error: 'Unauthorized' })
+  if (!caller) {
+    console.log('[gsc-feed] unauthorized')
+    return res.status(401).json({ ok: false, error: 'Unauthorized' })
+  }
 
   // Mode dispatch: coverage wins when both are given.
   const coverageRaw = first(req.query?.coverage)
   if (coverageRaw !== undefined) {
     const hosts = parseCoverage(String(coverageRaw))
-    if (!hosts) return res.status(400).json({ ok: false, error: 'coverage takes 1 to 100 valid host names' })
+    if (!hosts) {
+      console.log(`[gsc-feed] ${caller} rejected coverage`)
+      return res.status(400).json({ ok: false, error: 'coverage takes 1 to 100 valid host names' })
+    }
     let cdb
     try {
       cdb = createAdminClient(process.env)
@@ -73,8 +79,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   const domain = String(first(req.query?.domain) ?? '').trim().toLowerCase()
   const days = Number(first(req.query?.days))
-  if (!HOSTNAME_RE.test(domain)) return res.status(400).json({ ok: false, error: 'Invalid domain' })
-  if (!isDays(days)) return res.status(400).json({ ok: false, error: 'days must be 7, 28 or 90' })
+  if (!HOSTNAME_RE.test(domain) || !isDays(days)) {
+    console.log(`[gsc-feed] ${caller} rejected keywords`)
+    if (!HOSTNAME_RE.test(domain)) return res.status(400).json({ ok: false, error: 'Invalid domain' })
+    return res.status(400).json({ ok: false, error: 'days must be 7, 28 or 90' })
+  }
 
   let db
   try {

@@ -260,3 +260,21 @@ describe('api/gsc-feed coverage mode', () => {
     expect(all).not.toContain(U)
   })
 })
+
+describe('api/gsc-feed logs rejected and unauthorized calls', () => {
+  it('logs unauthorized without the token, and rejected per mode without the raw values', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {})
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const wrong = 'w'.repeat(40)
+    await get({ domain: 'trybetcasino.io', days: '28' }, bearer(wrong))
+    await get({ domain: 'bad domain!', days: '28' }, bearer(T))
+    await get({ domain: 'trybetcasino.io', days: '31337' }, bearer(T))
+    await get({ coverage: 'not a host,SECRETQ' }, bearer(U))
+    const lines = log.mock.calls.map((c) => String(c[0]))
+    expect(lines.filter((l) => l === '[gsc-feed] unauthorized')).toHaveLength(1)
+    expect(lines.filter((l) => l === '[gsc-feed] trybet rejected keywords')).toHaveLength(2)
+    expect(lines.filter((l) => l === '[gsc-feed] uksites rejected coverage')).toHaveLength(1)
+    const all = JSON.stringify([log.mock.calls, err.mock.calls])
+    for (const v of [wrong, T, U, 'bad domain', '31337', 'SECRETQ', 'secretq']) expect(all).not.toContain(v)
+  })
+})
